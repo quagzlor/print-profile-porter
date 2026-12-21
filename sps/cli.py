@@ -81,7 +81,8 @@ def cmd_convert(a):
         raise SystemExit('Refusing to overwrite the source project.')
     if os.path.exists(out) and not a.force:
         raise SystemExit(f'{out} exists; pass --force to replace it.')
-    path, log, chosen = C.convert(a.source, a.to, out, a.template, a.filament, reset_template=a.reset_template)
+    path, log, chosen = C.convert(a.source, a.to, out, a.template, a.filament, reset_template=a.reset_template,
+                                  allow_nozzle_change=a.allow_nozzle_change)
     print(f'Wrote {path}')
     for n in log.notes:
         print('  -', n)
@@ -116,6 +117,7 @@ def main(argv=None):
     v.add_argument('--template'); v.add_argument('--filament', action='append')
     v.add_argument('-o', '--out'); v.add_argument('--slice', action='store_true'); v.add_argument('--force', action='store_true')
     v.add_argument('--reset-template', action='store_true', help='reset template values that differ from stock unmarked')
+    v.add_argument('--allow-nozzle-change', action='store_true', help='convert even if the template nozzle differs')
     v.set_defaults(f=cmd_convert)
     s = sp.add_parser('slice'); s.add_argument('project'); s.add_argument('--slicer'); s.set_defaults(f=cmd_slice)
     a = ap.parse_args(argv)

@@ -8,10 +8,8 @@ presets, and then applies only the process settings you changed in the source.
 import copy, json, os, re
 from . import slicers, presets as P, model as M
 from .project import Project, same, show
-from .baseline import changes, calibration_project
+from .baseline import changes, calibration_project, nozzle_of
 
-SPECIAL_WORDS = ('support', 'cf', 'gf', 'translucent', 'glitter', 'matte', 'silk', 'marble', 'wood', 'metal',
-                 'sparkle', 'galaxy', 'aero', 'lite', 'pro', 'tough', 'dynamic', 'gradient', 'fluor', 'glow')
 BRAND = {'BBL': 'bambu', 'Elegoo': 'elegoo', 'Qidi': 'qidi', 'Creality': 'creality', 'Snapmaker': 'snapmaker',
          'Anycubic': 'anycubic', 'Prusa': 'prusa', 'Voron': 'voron'}
 
@@ -29,10 +27,40 @@ def _as_shape(value, like):
     return value[0] if isinstance(value, list) and value else value
 
 
-def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp):
-    """Closest stock filament for this printer, preferring the printer's own brand."""
+VENDOR_WORDS = {'bambu', 'lab', 'bbl', 'elegoo', 'sunlu', 'generic', 'qidi', 'creality', 'esun', 'polymaker',
+                'polyterra', 'polylite', 'prusament', 'overture', 'eryone', 'jayo', 'kingroon', 'anycubic', 'snapmaker',
+                'voxelab', 'hatchbox', 'inland', 'amolen', 'geeetech', 'ziro', 'tinmorry', 'kexcelled', 'fiberlogy',
+                'colorfabb', 'devil', 'design', 'spectrum', 'fillamentum', 'extrudr', 'das', 'filament', 'rapid',
+                'hf', 'hyper', 'highspeed', 'hs'}
+PLAIN_WORDS = {'basic', 'standard', 'normal', 'classic'}
+# A changed setting whose meaning depends on another one: the partner follows it when the slicers' defaults differ
+# (tree support styles need a tree support type; the two slicers may default to different types).
+DEPENDS = {
+    'support_style': ('support_type',),
+    'enable_support': ('support_type', 'support_threshold_angle'),
+    'support_type': ('support_style',),
+    'tree_support_branch_angle': ('support_type',),
+    'ironing_type': ('ironing_pattern', 'ironing_flow', 'ironing_spacing'),
+    'brim_type': ('brim_width', 'brim_object_gap'),
+}
+HF_WORDS = {'hf', 'hyper', 'highspeed', 'hs', 'rapid'}   # high-flow lines under different brand names
+
+
+def _quals(name, ftype):
+    """Descriptive words of a filament preset name: 'Sunlu PLA Silk Dual @Qidi Q2' -> {'silk', 'dual'}."""
+    head = name.split('@', 1)[0].lower().replace('+', ' plus ')
+    words = {re.sub(r'\d+$', '', w) for w in re.split(r'[\s_\-+()/]+', head) if w}
+    return {w for w in words if w and w not in VENDOR_WORDS and w != (ftype or '').lower()
+            and not re.fullmatch(r'[\d.]+', w)}
+
+
+def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp, prefer_suffix=None):
+    """Closest stock filament for this printer: same type, same descriptive words (Silk, Wood, Matte...), no
+    extra ones, the printer's own brand, then closest volumetric speed and temperature."""
     vend = ps.vendor_of('machine', printer) or ''
     brand = BRAND.get(vend, vend).lower()
+    want = _quals(src_name, want_type)
+    hf = bool(HF_WORDS & set(src_name.lower().split('@')[0].split()))
     best, best_score = None, None
     for name in ps.instantiable('filament'):
         try:
@@ -52,19 +80,55 @@ def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp):
         score = 0.0
         if brand and (brand in fvendor or brand in name.lower()):
             score -= 1000
-        if 'generic' in name.lower():
-            score -= 200 if not brand else 0
-        sw = [w for w in SPECIAL_WORDS if re.search(rf'\b{w}\b', name.lower()) and not re.search(rf'\b{w}\b', src_name.lower())]
-        score += 300 * len(sw)
+        have = _quals(name, ftype)
+        score -= 500 * len(want & have)                 # same kind: Silk -> Silk, Wood -> Wood
+        score += 300 * len(have - want - PLAIN_WORDS)   # extra kind the source isn't: Palette, Translucent, CF
+        score += 100 * len(want - have)                 # kind the stock one lacks
+        is_hf = bool(HF_WORDS & set(name.lower().split('@')[0].split()))
+        score += 0 if is_hf == hf else 150
+        if prefer_suffix and name.endswith('@' + prefer_suffix):
+            score -= 150                                 # the printer's own variant, not a generic @System one
+        if '@system' in name.lower() or '@base' in name.lower():
+            score += 100
         mv = float((r.get('filament_max_volumetric_speed') or ['0'])[0] or 0)
         nt = float((r.get('nozzle_temperature') or ['0'])[0] or 0)
-        score += abs(mv - src_maxvol) * 10 + abs(nt - src_temp)
+        score += abs(mv - src_maxvol) * 2 + abs(nt - src_temp) * 0.5
         if best_score is None or score < best_score:
             best, best_score = name, score
     return best
 
 
-def convert(src_path, target, out_path, template=None, filaments=None, log=None, reset_template=False):
+QUALITY_WORDS = ('standard', 'fine', 'extra fine', 'optimal', 'quality', 'high quality', 'strength', 'draft',
+                 'speed', 'detail', 'balanced', 'super')
+
+
+def pick_process(ps, printer, template_process, want_lh, src_name):
+    """Stock process for this printer with the source's layer height, closest in name ('Standard', 'Fine')."""
+    suffix = template_process.split('@', 1)[1] if '@' in template_process else None
+    words = {w for w in QUALITY_WORDS if w in src_name.lower()}
+    best, best_score = None, None
+    for name in ps.instantiable('process'):
+        try:
+            r = ps.resolve('process', name)
+        except Exception:
+            continue
+        cp = r.get('compatible_printers') or []
+        if not (printer in cp or (suffix and name.endswith('@' + suffix))):
+            continue
+        try:
+            if abs(float(r.get('layer_height', 0)) - float(want_lh)) > 1e-6:
+                continue
+        except (TypeError, ValueError):
+            continue
+        mine = {w for w in QUALITY_WORDS if w in name.lower()}
+        score = -10 * len(words & mine) + len(mine - words)
+        if best_score is None or score < best_score:
+            best, best_score = name, score
+    return best
+
+
+def convert(src_path, target, out_path, template=None, filaments=None, log=None, reset_template=False,
+            allow_nozzle_change=False):
     log = log or Log()
     src = Project(src_path)
     sl = slicers.get(target)
@@ -74,12 +138,20 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         if tpl.slicer_id != target:
             raise SystemExit(f'Template {os.path.basename(template)} is a {tpl.slicer_id} project, not {target}.')
     else:
-        tpl, entry = calibration_project(target)
+        tpl, entry = calibration_project(target, nozzle=nozzle_of(src.settings),
+                                         layer_height=src.settings.get('layer_height'))
         if not tpl:
             raise SystemExit(f'No template for {target}. Save a default project in {sl.label} with the printer and '
                              f'process you want, then run: sps calibrate "<that.3mf>"   (or pass --template)')
     T = copy.deepcopy(tpl.settings)
     printer = T.get('printer_settings_id')
+    sn, tn_ = nozzle_of(src.settings), nozzle_of(T)
+    if sn and tn_ and sn != tn_:
+        msg = (f'The source uses a {sn} mm nozzle but the {target} template ({printer}) has {tn_} mm. '
+               f'Calibrate a default {target} project on a {sn} mm nozzle printer, or pass --template.')
+        if not allow_nozzle_change:
+            raise SystemExit(msg + ' (--allow-nozzle-change converts anyway.)')
+        log.notes.append('WARNING: ' + msg)
     rec_t = tpl.recorded_changes()
     if rec_t['process'] or rec_t['machine'] or any(rec_t['filament']):
         log.notes.append(f'The template itself has changed settings ({rec_t}); they stay in the result.')
@@ -94,7 +166,8 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         ftype = (src.slot('filament_type', i) or [''])[0]
         mv = float((src.slot('filament_max_volumetric_speed', i) or ['0'])[0] or 0)
         nt = float((src.slot('nozzle_temperature', i) or ['0'])[0] or 0)
-        pick = pick_filament(ps, printer, ftype, src.filaments[i], mv, nt)
+        sfx = next((f.split('@', 1)[1] for f in tpl.filaments if '@' in f), None)
+        pick = pick_filament(ps, printer, ftype, src.filaments[i], mv, nt, prefer_suffix=sfx)
         if not pick:
             raise SystemExit(f'No stock {ftype} filament for {printer} in {sl.label}; pass --filament.')
         chosen.append(pick)
@@ -105,7 +178,20 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     fil_keys = set().union(*[set(r) for r in resolved]) - P.META
     tn = tpl.n or 1
     per = tpl.per_filament_keys(fil_keys)
+    # Bambu's drying data (filament_dev_*) has a different number of values per slot, listed in
+    # filament_dev_value_count; take each slot's values straight from its stock preset.
+    dev = sorted(k for k in fil_keys if k.startswith('filament_dev_') and k != 'filament_dev_value_count'
+                 and all(k in r for r in resolved))
+    counts = []
+    for k in dev:
+        vals = [r[k] if isinstance(r[k], list) else [r[k]] for r in resolved]
+        T[k] = [x for v in vals for x in v]
+        counts.append(f'{k}:{",".join(str(len(v)) for v in vals)}')
+    if dev and ('filament_dev_value_count' in T or any(len(v) != 1 for v in vals)):
+        T['filament_dev_value_count'] = counts
     for k in per:
+        if k in dev or k == 'filament_dev_value_count':
+            continue
         v = T[k]
         L = len(v) // tn
         slot0 = v[:L]
@@ -136,6 +222,22 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
 
     # ---- 2. carry the process settings you changed in the source ----
     ch = changes(src)
+    src_lh, t_lh = src.settings.get('layer_height'), T.get('layer_height')
+    if src_lh is not None and t_lh is not None and not same(src_lh, t_lh, 'layer_height'):
+        changed_lh = any(k == 'layer_height' for lab, _, _, rows in ch.sections if lab == 'Process' for k, _, _ in rows)
+        if not changed_lh:                        # layer height came with the source's stock process: match it
+            pp = pick_process(ps, printer, T.get('print_settings_id', ''), src_lh, src.settings.get('print_settings_id', ''))
+            if pp:
+                r = ps.resolve('process', pp)
+                for k, v in r.items():
+                    if k not in P.META and k in T and k not in per:
+                        T[k] = _as_shape(v, T[k])
+                log.notes.append(f'Process: {T.get("print_settings_id")} -> {pp}, to keep the source\'s '
+                                 f'{show(src_lh)} mm layer height.')
+                T['print_settings_id'] = pp
+            else:
+                log.notes.append(f'No stock {target} process for {printer} has the source\'s {show(src_lh)} mm layer '
+                                 f'height; keeping {T.get("print_settings_id")} ({show(t_lh)} mm).')
     proc_sys = None
     try:
         proc_sys = ps.resolve('process', T.get('print_settings_id', ''))
@@ -161,6 +263,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
                              + ', '.join(f'{k}={show(tpl.settings[k])} (stock {show(sysp[k])})' for k in hidden)
                              + '. They are kept; a site checking presets may see them. Re-save the template from a fresh '
                                'default, or pass --reset-template.')
+    carried_keys = set()
     for label, name, base, rows in ch.sections:
         if label == 'Process':
             for k, mine, default in rows:
@@ -172,6 +275,15 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
                     before = T[k]
                     T[k] = _as_shape(src.settings[k], T[k])
                     log.carried.append((k, show(before), show(T[k])))
+                    carried_keys.add(k)
+            # settings that only make sense together: carry the partner too when the slicers' defaults differ
+            for k in sorted(carried_keys):
+                for dep in DEPENDS.get(k, ()):
+                    if dep in T and dep in src.settings and dep not in carried_keys \
+                            and not same(T[dep], src.settings[dep], dep):
+                        before = T[dep]
+                        T[dep] = _as_shape(src.settings[dep], T[dep])
+                        log.carried.append((dep, show(before), show(T[dep]) + f'  (goes with {k})'))
         elif label.startswith('Filament'):
             for k, mine, default in rows:
                 log.not_carried.append((f'{label}: {k}', show(mine), 'replaced by the stock filament preset'))

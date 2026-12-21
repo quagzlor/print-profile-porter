@@ -44,7 +44,8 @@ def calibrate(path, sid=None):
     dirty = rec['process'] + rec['machine'] + [k for f in rec['filament'] for k in f]
     s = pr.settings
     entry = {'printer': s.get('printer_settings_id'), 'process': s.get('print_settings_id'),
-             'filaments': pr.filaments, 'source': os.path.abspath(path),
+             'filaments': pr.filaments, 'nozzle': nozzle_of(s), 'layer_height': str(s.get('layer_height')),
+             'source': os.path.abspath(path),
              'added': datetime.date.today().isoformat(), 'had_changes': dirty}
     d = _cal_dir(sid)
     os.makedirs(d, exist_ok=True)
@@ -56,11 +57,25 @@ def calibrate(path, sid=None):
     return sid, entry, dirty
 
 
-def calibration_project(sid, printer=None, process=None, filament=None):
-    """Best calibration Project for a slicer: same printer and process first, then same printer, then any."""
+def nozzle_of(settings):
+    n = settings.get('nozzle_diameter')
+    n = n[0] if isinstance(n, list) and n else n
+    try:
+        return f'{float(n):g}'
+    except (TypeError, ValueError):
+        return None
+
+
+def calibration_project(sid, printer=None, process=None, filament=None, nozzle=None, layer_height=None):
+    """Best calibration Project for a slicer: same nozzle size first, then same printer, layer height, process."""
     best, score = None, -1
     for e in calibrations(sid):
-        sc = (e['printer'] == printer) * 4 + (e['process'] == process) * 2 + (filament in e['filaments']) * 1
+        if 'nozzle' not in e:                               # entries from before nozzle was recorded
+            s = Project(os.path.join(_cal_dir(sid), e['file'])).settings
+            e['nozzle'], e['layer_height'] = nozzle_of(s), str(s.get('layer_height'))
+        sc = ((nozzle is not None and e['nozzle'] == nozzle) * 16 + (e['printer'] == printer) * 8
+              + (layer_height is not None and e.get('layer_height') == str(layer_height)) * 4
+              + (e['process'] == process) * 2 + (filament in e['filaments']) * 1)
         if sc > score:
             best, score = e, sc
     if not best:
