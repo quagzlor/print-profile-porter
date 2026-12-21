@@ -137,9 +137,20 @@ def _bed(settings):
     return (min(xs), min(ys), max(xs), max(ys)), ex
 
 
-def relayout_plates(files, src_settings, dst_settings):
+TOWER_DEPTH = 25.0       # a prime tower's depth is only known after slicing; a typical two-colour one
+
+
+def tower_rect(settings, x, y):
+    w = _first(settings.get('prime_tower_width'), 35)
+    brim = _first(settings.get('prime_tower_brim_width'), 3)
+    return (x - brim, y - brim, x + w + brim, y + TOWER_DEPTH + brim)
+
+
+def relayout_plates(files, src_settings, dst_settings, multi=None):
     """Move each plate's objects from the source bed's plate grid to the target's, centring each plate's group of
-    objects on the target bed and keeping their arrangement. Returns (new 3dmodel xml, warnings)."""
+    objects (with its prime tower, on plates that use several filaments) on the target bed and keeping their
+    arrangement. Returns (new 3dmodel xml, warnings, objects moved, per-plate info)."""
+    swx, swy = _list(src_settings.get('wipe_tower_x')), _list(src_settings.get('wipe_tower_y'))
     PLATE_GAP = 1.2                                      # plates sit 1/5 of a bed apart
     (s_bed, _), (d_bed, d_ex) = _bed(src_settings), _bed(dst_settings)
     sw, sh = s_bed[2] - s_bed[0], s_bed[3] - s_bed[1]
@@ -153,7 +164,7 @@ def relayout_plates(files, src_settings, dst_settings):
     cols = max(1, math.ceil(math.sqrt(n)))
     foot = item_footprints(files)
     main = files['3D/3dmodel.model'].decode('utf-8')
-    shift, warn = {}, []
+    shift, warn, info = {}, [], {}
     for idx, oids in plates:
         col, row = (idx - 1) % cols, (idx - 1) // cols
         boxes = [foot[o] for o in oids if o in foot]
@@ -162,13 +173,19 @@ def relayout_plates(files, src_settings, dst_settings):
         gx0, gy0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
         gx1, gy1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
         tx0, ty0 = col * dw * PLATE_GAP + d_bed[0], -row * dh * PLATE_GAP + d_bed[1]
-        if same_layout := (abs(sw - dw) < 1e-6 and abs(sh - dh) < 1e-6):
-            # same bed size: keep positions unless something is off the target bed
-            sx0, sy0 = col * sw * PLATE_GAP + s_bed[0], -row * sh * PLATE_GAP + s_bed[1]
-            if gx0 >= sx0 and gy0 >= sy0 and gx1 <= sx0 + sw and gy1 <= sy0 + sh and not d_ex:
-                continue
-        dx = tx0 + (dw - (gx1 - gx0)) / 2 - gx0
-        dy = ty0 + (dh - (gy1 - gy0)) / 2 - gy0
+        sx0, sy0 = col * sw * PLATE_GAP + s_bed[0], -row * sh * PLATE_GAP + s_bed[1]
+        if multi and idx in multi and len(swx) >= idx and len(swy) >= idx:
+            r = tower_rect(src_settings, float(swx[idx - 1]) + sx0, float(swy[idx - 1]) + sy0)
+            gx0, gy0, gx1, gy1 = min(gx0, r[0]), min(gy0, r[1]), max(gx1, r[2]), max(gy1, r[3])
+        keep = (abs(sw - dw) < 1e-6 and abs(sh - dh) < 1e-6 and not d_ex
+                and gx0 >= sx0 and gy0 >= sy0 and gx1 <= sx0 + sw and gy1 <= sy0 + sh)
+        dx = 0.0 if keep else tx0 + (dw - (gx1 - gx0)) / 2 - gx0
+        dy = 0.0 if keep else ty0 + (dh - (gy1 - gy0)) / 2 - gy0
+        # plate-local: offset that maps a source plate-local point (the wipe tower) to the target plate
+        info[idx] = {'off': (sx0 + dx - tx0, sy0 + dy - ty0),
+                     'boxes': [(b[0] + dx - tx0, b[1] + dy - ty0, b[2] + dx - tx0, b[3] + dy - ty0) for b in boxes]}
+        if keep:
+            continue
         if gx1 - gx0 > dw or gy1 - gy0 > dh:
             warn.append(f'plate {idx}: its objects span {gx1 - gx0:.0f} x {gy1 - gy0:.0f} mm, more than the '
                         f'{dw:.0f} x {dh:.0f} mm bed; arrange it in the slicer.')
@@ -189,7 +206,77 @@ def relayout_plates(files, src_settings, dst_settings):
         a[9] += shift[o][0]; a[10] += shift[o][1]
         return m.group(0).replace(m.group(2), ' '.join(_fmt(v) for v in a))
     main = re.sub(r'<item objectid="(\d+)"[^>]*?transform="([^"]*)"', fix, main)
-    return main, warn, len(shift)
+    return main, warn, len(shift), info
+
+
+def place_wipe_towers(settings, src_settings, info, n_plates, multi=None):
+    """Per-plate prime tower positions for the target (wipe_tower_x / wipe_tower_y, plate-local). Each source
+    tower moves with its plate's objects; if it then overlaps an object or leaves the bed, the nearest clear spot
+    is used. Returns notes."""
+    (bed, ex) = _bed(settings)
+    bw, bh = bed[2] - bed[0], bed[3] - bed[1]
+    w = float(_first(settings.get('prime_tower_width'), 35))
+    brim = float(_first(settings.get('prime_tower_brim_width'), 3))
+    margin = 3.0
+    sx = _list(src_settings.get('wipe_tower_x'))
+    sy = _list(src_settings.get('wipe_tower_y'))
+    tx, ty = _list(settings.get('wipe_tower_x')), _list(settings.get('wipe_tower_y'))
+    dx_, dy_ = w + brim, TOWER_DEPTH + brim             # extent beyond (x, y)
+    dflt = (float(tx[0]) if tx else bw - dx_ - 20, float(ty[0]) if ty else bh - dy_ - 20)
+    xs, ys, notes = [], [], []
+
+    def clear(x, y, boxes):
+        if x - brim < 0 or y - brim < 0 or x + dx_ > bw or y + dy_ > bh:
+            return False
+        r = (x - brim - margin, y - brim - margin, x + dx_ + margin, y + dy_ + margin)
+        if ex and r[0] < ex[2] - bed[0] and r[2] > ex[0] - bed[0] and r[1] < ex[3] - bed[1] and r[3] > ex[1] - bed[1]:
+            return False
+        return not any(r[0] < b[2] and r[2] > b[0] and r[1] < b[3] and r[3] > b[1] for b in boxes)
+
+    for i in range(1, n_plates + 1):
+        pi = info.get(i, {'off': (0, 0), 'boxes': []})
+        if len(sx) >= i and len(sy) >= i:
+            x, y = float(sx[i - 1]) + pi['off'][0], float(sy[i - 1]) + pi['off'][1]
+        else:
+            x, y = dflt
+        if multi is not None and i not in multi:          # single-filament plate: no tower; just keep it on the bed
+            x = min(max(x, brim), bw - dx_); y = min(max(y, brim), bh - dy_)
+        elif not clear(x, y, pi['boxes']):
+            cands = [(cx, cy) for cx in range(int(brim) + 1, int(bw - dx_), 5) for cy in range(int(brim) + 1, int(bh - dy_), 5)
+                     if clear(cx, cy, pi['boxes'])]
+            if cands:
+                nx, ny = min(cands, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+                notes.append(f'plate {i}: prime tower moved to ({nx}, {ny}) to clear the models.')
+                x, y = float(nx), float(ny)
+            else:
+                notes.append(f'plate {i}: no clear spot for the prime tower; place it in the slicer if this plate '
+                             f'uses more than one filament.')
+        xs.append(_fmt(round(x, 3))); ys.append(_fmt(round(y, 3)))
+    return xs, ys, notes
+
+
+def plate_extruders(settings_xml):
+    """{plate number: set of filament numbers its objects and parts use}."""
+    obj = {}
+    for om in re.finditer(r'<object id="(\d+)"[^>]*>(.*?)</object>', settings_xml, re.S):
+        obj[om.group(1)] = set(re.findall(r'<metadata key="extruder" value="(\d+)"/>', om.group(2))) or {'1'}
+    out = {}
+    for pl in re.findall(r'<plate>(.*?)</plate>', settings_xml, re.S):
+        idx = int(re.search(r'key="plater_id" value="(\d+)"', pl).group(1))
+        out[idx] = set().union(*[obj.get(o, {'1'}) for o in re.findall(r'key="object_id" value="(\d+)"', pl)] or [set()])
+    return out
+
+
+def _list(v):
+    return v if isinstance(v, list) else ([] if v is None else [v])
+
+
+def _first(v, default):
+    v = _list(v)
+    try:
+        return float(v[0])
+    except (IndexError, TypeError, ValueError):
+        return default
 
 
 def set_application(model_xml, app):

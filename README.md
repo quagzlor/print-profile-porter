@@ -51,8 +51,10 @@ Or `pip install .` and use `sps ...`.
 
 In the target slicer, start a new project and choose the system printer and process you want to publish with.
 Add any model (a cube is fine), leave every setting untouched, and save. Then run `sps calibrate` on it. You can
-register several per slicer (different printers or processes). `convert` uses the one that best matches the
-printer, or you can pass `--template file.3mf`.
+register several per slicer (different printers, nozzles or processes). `convert` uses the one with the
+source's nozzle size and layer height, or you can pass `--template file.3mf`. If the template's process has a
+different layer height from the source's, `convert` switches to the stock process that matches it. It refuses a
+template with a different nozzle size.
 
 If the template has values that differ from stock without being marked as changed (some slicers leave these
 behind), `convert` tells you. `--reset-template` puts them back to stock.
@@ -64,6 +66,7 @@ behind), `convert` tells you. `--reset-template` puts them back to stock.
 | `--filament NAME` | choose the stock filament yourself (repeat once per slot) |
 | `--template T.3mf` | use this project as the target template instead of a calibration |
 | `--reset-template` | reset hidden non-stock values in the template |
+| `--allow-nozzle-change` | convert even though the template's nozzle size differs from the source's |
 | `--slice` | slice source and result with their slicers and compare time and filament |
 | `--force` | overwrite the output |
 

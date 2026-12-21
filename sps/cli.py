@@ -60,19 +60,22 @@ def cmd_report(a):
 
 def _slice_table(projects):
     """projects: [(label, path, slicer id)] -> printable comparison table."""
-    res = []
+    res, problems = [], []
     for label, path, sid in projects:
         s = slicers.get(sid)
-        res.append((label, slicecli.slice_all(s.exe, path)))
-    plates = sorted(set().union(*[set(r) for _, r in res]))
+        r, problem = slicecli.slice_all(s.exe, path)
+        res.append((label, r))
+        if problem:
+            problems.append(f'{label}: {problem}')
+    plates = sorted(set().union(*[set(r) for _, r in res], set(range(1, slicecli.plate_count(projects[0][1]) + 1))))
     rows = []
     for p in plates:
         row = [f'plate {p}']
         for _, r in res:
             st = r.get(p)
-            row.append('-' if not st else f'{slicecli.fmt_time(st["seconds"])} / ' + ' + '.join(f'{g:.1f}' for g in st['grams']) + ' g')
+            row.append('not sliced' if not st else f'{slicecli.fmt_time(st["seconds"])} / ' + ' + '.join(f'{g:.1f}' for g in st['grams']) + ' g')
         rows.append(row)
-    return _table(rows, ['', *[l for l, _ in res]])
+    return _table(rows, ['', *[l for l, _ in res]]) + ''.join(f'\n! {p}' for p in problems)
 
 
 def cmd_convert(a):

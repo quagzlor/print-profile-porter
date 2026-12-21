@@ -313,10 +313,20 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     out.files['Metadata/slice_info.config'] = tpl.files.get('Metadata/slice_info.config', b'')
     for name in [k for k in out.files if re.fullmatch(r'Metadata/plate_\d+\.json', k)]:
         del out.files[name]                                   # cached slice results of the source
-    main, warn, moved = M.relayout_plates(out.files, src.settings, T)
+    pe = M.plate_extruders(out.text('Metadata/model_settings.config'))
+    painted = any(b'paint_color' in v for k, v in out.files.items() if k.startswith('3D/'))
+    multi = set(pe) if painted else {i for i, s in pe.items() if len(s) > 1}
+    main, warn, moved, pinfo = M.relayout_plates(out.files, src.settings, T, multi)
     if moved:
         log.notes.append(f'Moved {moved} object(s) onto the {target} plate grid (each plate centred on its bed).')
     log.notes += warn
+    n_plates = max(pinfo) if pinfo else 1
+    n_plates = max(n_plates, len(re.findall(r'<plate>', out.text('Metadata/model_settings.config'))))
+    if 'wipe_tower_x' in T:
+        xs, ys, tnotes = M.place_wipe_towers(T, src.settings, pinfo, n_plates, multi)
+        T['wipe_tower_x'], T['wipe_tower_y'] = xs, ys
+        log.notes += tnotes
+    out.settings = T
     out.set_text('3D/3dmodel.model', M.set_application(main, tpl.application()))
     ms = out.text('Metadata/model_settings.config')
     ms, fixed = M.normalize_part_matrices(out.text('3D/3dmodel.model'), ms)

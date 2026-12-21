@@ -1,5 +1,5 @@
 """Slice every plate of a project with a slicer's own command line and read time and filament from the G-code."""
-import os, re, glob, subprocess, tempfile, shutil
+import os, re, glob, json, subprocess, tempfile, shutil, zipfile
 
 PAT = re.compile(r'^;\s*(estimated printing time \(normal mode\)|total estimated time|model printing time|'
                  r'filament used \[g\]|total filament weight \[g\]|total filament used \[g\]|max_z_height)\s*[:=]\s*(.*)$', re.I)
@@ -32,8 +32,17 @@ def stats(gcode):
     return {'seconds': _secs(t or ''), 'grams': per, 'max_z': float(hits.get('max_z_height', 0) or 0)}
 
 
+def plate_count(project):
+    with zipfile.ZipFile(project) as z:
+        try:
+            return z.read('Metadata/model_settings.config').decode('utf-8', 'replace').count('<plate>') or 1
+        except KeyError:
+            return 1
+
+
 def slice_all(exe, project, keep_dir=None):
-    """{plate number: stats} for every plate. Uses the slicer's CLI (--slice 0)."""
+    """({plate number: stats}, problem text or None) for every plate, using the slicer's CLI (--slice 0).
+    A slicer stops at the first plate that fails, so later plates are missing from the result."""
     if not exe or not os.path.isfile(exe):
         raise SystemExit(f'Slicer program not found: {exe}')
     work = keep_dir or tempfile.mkdtemp(prefix='sps_')
@@ -41,13 +50,24 @@ def slice_all(exe, project, keep_dir=None):
     src = os.path.join(work, 'in.3mf')
     shutil.copyfile(project, src)
     r = subprocess.run([exe, '--slice', '0', '--outputdir', work, src], capture_output=True, text=True, cwd=work)
-    msg = ' '.join(open(p, encoding='utf-8', errors='replace').read().strip()
-                   for p in glob.glob(os.path.join(work, '*.log')))
+    msgs = [open(p, encoding='utf-8', errors='replace').read().strip() for p in glob.glob(os.path.join(work, '*.log'))]
+    rj = os.path.join(work, 'result.json')
+    if os.path.isfile(rj):
+        try:
+            j = json.load(open(rj, encoding='utf-8'))
+            if j.get('error_string'):
+                msgs.append(f'plate {j.get("plate_index", "?")}: {j["error_string"].strip()}')
+        except ValueError:
+            pass
     out = {}
-    for g in sorted(glob.glob(os.path.join(work, 'plate_*.gcode')), key=lambda p: int(re.findall(r'\d+', os.path.basename(p))[0])):
+    for g in glob.glob(os.path.join(work, 'plate_*.gcode')):
         out[int(re.findall(r'\d+', os.path.basename(g))[0])] = stats(g)
     if not keep_dir:
         shutil.rmtree(work, ignore_errors=True)
+    rc = r.returncode if r.returncode < 2 ** 31 else r.returncode - 2 ** 32
+    problem = None
+    if rc != 0 or not out:
+        problem = f'{os.path.basename(exe)} exit {rc}' + (': ' + ' '.join(m for m in msgs if m) if any(msgs) else '')
     if not out:
-        raise SystemExit(f'{os.path.basename(exe)} produced no G-code (exit {r.returncode}). {msg or r.stderr[-500:]}')
-    return out
+        raise SystemExit(f'{os.path.basename(exe)} produced no G-code. {problem}')
+    return out, problem
