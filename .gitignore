@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+# personal projects, reports and slice output
+local/
+*.3mf
+*.gcode
+*.log

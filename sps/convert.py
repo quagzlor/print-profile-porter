@@ -1,0 +1,222 @@
+"""Rebuild a project for another Orca-family slicer on that slicer's stock presets.
+
+Inputs: the source project, and a template from the target slicer: a default project saved there with the printer
+and process you want (registered with `sps calibrate`, or passed with --template). The result keeps the source's
+model, plates, parts and per-object settings, takes every printer/process/filament value from the target's stock
+presets, and then applies only the process settings you changed in the source.
+"""
+import copy, json, os, re
+from . import slicers, presets as P, model as M
+from .project import Project, same, show
+from .baseline import changes, calibration_project
+
+SPECIAL_WORDS = ('support', 'cf', 'gf', 'translucent', 'glitter', 'matte', 'silk', 'marble', 'wood', 'metal',
+                 'sparkle', 'galaxy', 'aero', 'lite', 'pro', 'tough', 'dynamic', 'gradient', 'fluor', 'glow')
+BRAND = {'BBL': 'bambu', 'Elegoo': 'elegoo', 'Qidi': 'qidi', 'Creality': 'creality', 'Snapmaker': 'snapmaker',
+         'Anycubic': 'anycubic', 'Prusa': 'prusa', 'Voron': 'voron'}
+
+
+class Log:
+    def __init__(self):
+        self.carried, self.not_carried, self.notes = [], [], []
+
+
+def _as_shape(value, like):
+    """Value in the same shape (scalar or n-item list) the target stores that key in."""
+    if isinstance(like, list):
+        v = value if isinstance(value, list) else [value]
+        return (v * len(like))[:len(like)] if len(v) != len(like) else v
+    return value[0] if isinstance(value, list) and value else value
+
+
+def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp):
+    """Closest stock filament for this printer, preferring the printer's own brand."""
+    vend = ps.vendor_of('machine', printer) or ''
+    brand = BRAND.get(vend, vend).lower()
+    best, best_score = None, None
+    for name in ps.instantiable('filament'):
+        try:
+            r = ps.resolve('filament', name)
+        except Exception:
+            continue
+        ftype = (r.get('filament_type') or [''])[0]
+        if ftype.upper() != (want_type or '').upper():
+            continue
+        cp = r.get('compatible_printers') or []
+        cond = r.get('compatible_printers_condition') or ''
+        if cp and printer not in cp:
+            continue
+        if not cp and cond and printer.split(' ')[0].lower() not in cond.lower() and printer not in cond:
+            pass
+        fvendor = ' '.join(r.get('filament_vendor') or []).lower()
+        score = 0.0
+        if brand and (brand in fvendor or brand in name.lower()):
+            score -= 1000
+        if 'generic' in name.lower():
+            score -= 200 if not brand else 0
+        sw = [w for w in SPECIAL_WORDS if re.search(rf'\b{w}\b', name.lower()) and not re.search(rf'\b{w}\b', src_name.lower())]
+        score += 300 * len(sw)
+        mv = float((r.get('filament_max_volumetric_speed') or ['0'])[0] or 0)
+        nt = float((r.get('nozzle_temperature') or ['0'])[0] or 0)
+        score += abs(mv - src_maxvol) * 10 + abs(nt - src_temp)
+        if best_score is None or score < best_score:
+            best, best_score = name, score
+    return best
+
+
+def convert(src_path, target, out_path, template=None, filaments=None, log=None, reset_template=False):
+    log = log or Log()
+    src = Project(src_path)
+    sl = slicers.get(target)
+    ps = P.Presets(sl)
+    if template:
+        tpl = Project(template)
+        if tpl.slicer_id != target:
+            raise SystemExit(f'Template {os.path.basename(template)} is a {tpl.slicer_id} project, not {target}.')
+    else:
+        tpl, entry = calibration_project(target)
+        if not tpl:
+            raise SystemExit(f'No template for {target}. Save a default project in {sl.label} with the printer and '
+                             f'process you want, then run: sps calibrate "<that.3mf>"   (or pass --template)')
+    T = copy.deepcopy(tpl.settings)
+    printer = T.get('printer_settings_id')
+    rec_t = tpl.recorded_changes()
+    if rec_t['process'] or rec_t['machine'] or any(rec_t['filament']):
+        log.notes.append(f'The template itself has changed settings ({rec_t}); they stay in the result.')
+
+    # ---- 1. filaments: one stock preset per source slot ----
+    n = src.n
+    chosen = []
+    for i in range(n):
+        if filaments:
+            chosen.append(filaments[i] if len(filaments) > i else filaments[-1])
+            continue
+        ftype = (src.slot('filament_type', i) or [''])[0]
+        mv = float((src.slot('filament_max_volumetric_speed', i) or ['0'])[0] or 0)
+        nt = float((src.slot('nozzle_temperature', i) or ['0'])[0] or 0)
+        pick = pick_filament(ps, printer, ftype, src.filaments[i], mv, nt)
+        if not pick:
+            raise SystemExit(f'No stock {ftype} filament for {printer} in {sl.label}; pass --filament.')
+        chosen.append(pick)
+    for c in chosen:
+        if not ps.has('filament', c):
+            raise SystemExit(f'"{c}" is not a stock filament preset in {sl.label}.')
+    resolved = [ps.resolve('filament', c) for c in chosen]
+    fil_keys = set().union(*[set(r) for r in resolved]) - P.META
+    tn = tpl.n or 1
+    per = tpl.per_filament_keys(fil_keys)
+    for k in per:
+        v = T[k]
+        L = len(v) // tn
+        slot0 = v[:L]
+        newv = []
+        for i, r in enumerate(resolved):
+            chunk = list(slot0)
+            if k in r:
+                rv = r[k] if isinstance(r[k], list) else [r[k]]
+                if len(rv) == L:
+                    chunk = list(rv)
+            newv += chunk
+        T[k] = newv
+    T['filament_settings_id'] = list(chosen)
+    if 'filament_ids' in T:
+        T['filament_ids'] = [r.get('filament_id', '') for r in resolved]
+    for key in ('filament_colour', 'filament_multi_colour'):
+        if key in T and key in src.settings:
+            sv = src.settings[key]
+            T[key] = [sv[i] if i < len(sv) else T[key][0] for i in range(n)]
+    if 'filament_self_index' in T:
+        T['filament_self_index'] = [str(i + 1) for i in range(n)]
+    sm = src.settings.get('flush_volumes_matrix') or []
+    T['flush_volumes_matrix'] = sm if len(sm) == n * n else [('0' if i == j else '280') for i in range(n) for j in range(n)]
+    T['flush_volumes_vector'] = ['140'] * (2 * n)
+    if T.get('inherits_group'):
+        T['inherits_group'] = [T['inherits_group'][0]] + [''] * n + [T['inherits_group'][-1]]
+    log.notes.append('Filaments: ' + '; '.join(f'slot {i + 1} {src.filaments[i]} -> {c}' for i, c in enumerate(chosen)))
+
+    # ---- 2. carry the process settings you changed in the source ----
+    ch = changes(src)
+    proc_sys = None
+    try:
+        proc_sys = ps.resolve('process', T.get('print_settings_id', ''))
+    except KeyError:
+        pass
+    mach_sys = None
+    try:
+        mach_sys = ps.resolve('machine', T.get('printer_settings_id', ''))
+    except KeyError:
+        pass
+    for label, sysp in (('printer', mach_sys), ('process', proc_sys)):
+        if not sysp:
+            continue
+        hidden = [k for k in sysp if k not in P.META and k in tpl.settings and k not in per and k not in fil_keys
+                  and not same(tpl.settings[k], sysp[k], k)
+                  and k not in (rec_t['machine'] if label == 'printer' else rec_t['process'])]
+        if hidden and reset_template:
+            for k in hidden:
+                T[k] = _as_shape(sysp[k], T[k])
+            log.notes.append(f'Reset template {label} values to stock: {", ".join(hidden)}.')
+        elif hidden:
+            log.notes.append(f'The template has {label} values that differ from stock without being marked as changed: '
+                             + ', '.join(f'{k}={show(tpl.settings[k])} (stock {show(sysp[k])})' for k in hidden)
+                             + '. They are kept; a site checking presets may see them. Re-save the template from a fresh '
+                               'default, or pass --reset-template.')
+    for label, name, base, rows in ch.sections:
+        if label == 'Process':
+            for k, mine, default in rows:
+                if k not in T:
+                    log.not_carried.append((k, show(mine), f'{sl.label} has no such setting'))
+                elif k in per or (mach_sys and k in mach_sys and not (proc_sys and k in proc_sys)):
+                    log.not_carried.append((k, show(mine), 'belongs to the printer or filament there'))
+                else:
+                    before = T[k]
+                    T[k] = _as_shape(src.settings[k], T[k])
+                    log.carried.append((k, show(before), show(T[k])))
+        elif label.startswith('Filament'):
+            for k, mine, default in rows:
+                log.not_carried.append((f'{label}: {k}', show(mine), 'replaced by the stock filament preset'))
+        else:
+            for k, mine, default in rows:
+                log.not_carried.append((f'Printer: {k}', show(mine) if 'gcode' not in k else 'custom G-code',
+                                        'printer settings stay stock'))
+
+    # ---- 3. the slicer's own record of what differs from stock ----
+    dst = []
+    if proc_sys:
+        dst.append(';'.join(sorted(k for k in proc_sys if k not in P.META and k in T and k not in per
+                                   and not same(T[k], proc_sys[k], k))))
+    else:
+        dst.append(';'.join(sorted(k for k, _, _ in log.carried)))
+    dst += [''] * n
+    if mach_sys:
+        dst.append(';'.join(sorted(k for k in mach_sys if k not in P.META and k in T and k not in per and k not in fil_keys
+                                   and not same(T[k], mach_sys[k], k))))
+    else:
+        dst.append(rec_t['machine'] and ';'.join(rec_t['machine']) or '')
+    T['different_settings_to_system'] = dst
+
+    # ---- 4. model side: the source's model, plates and parts, stamped as the target slicer's file ----
+    out = Project(src_path)
+    out.settings = T
+    out.files['Metadata/slice_info.config'] = tpl.files.get('Metadata/slice_info.config', b'')
+    for name in [k for k in out.files if re.fullmatch(r'Metadata/plate_\d+\.json', k)]:
+        del out.files[name]                                   # cached slice results of the source
+    main, warn, moved = M.relayout_plates(out.files, src.settings, T)
+    if moved:
+        log.notes.append(f'Moved {moved} object(s) onto the {target} plate grid (each plate centred on its bed).')
+    log.notes += warn
+    out.set_text('3D/3dmodel.model', M.set_application(main, tpl.application()))
+    ms = out.text('Metadata/model_settings.config')
+    ms, fixed = M.normalize_part_matrices(out.text('3D/3dmodel.model'), ms)
+    if fixed:
+        log.notes.append(f'Reset {len(fixed)} drifted part matrices.')
+    ms = M.set_plate_filament_maps(ms, n)
+    out.set_text('Metadata/model_settings.config', ms)
+    for oid, oname, pid, k, v in M.object_settings(ms):
+        where = f'object "{oname}"' + (f' part {pid}' if pid else '')
+        if k not in T:
+            log.notes.append(f'{where}: per-object setting {k}={v} is not a {sl.label} setting; it will be ignored.')
+        elif k == 'brim_type' and v == 'brim_ears' and target == 'bambu':
+            log.notes.append(f'{where}: brim ears are painted by hand in Bambu Studio, so none print until you paint them.')
+    out.save(out_path)
+    return out_path, log, chosen
