@@ -33,6 +33,9 @@ def cmd_calibrate(a):
     sid, entry, dirty = baseline.calibrate(a.project, a.slicer)
     print(f'{sid}: baseline for printer "{entry["printer"]}", process "{entry["process"]}", '
           f'filament(s) {entry["filaments"]} saved.')
+    if not entry.get('has_objects'):
+        print('  Note: it has no object on its plate. That is fine as a template, but `sps slice` can\'t slice it; '
+              'add any object if you want to check the slicer runs.')
     if dirty:
         print(f'  Note: this file already has changed settings ({", ".join(dirty)}). A baseline should be an untouched '
               f'default; those values will count as defaults.')

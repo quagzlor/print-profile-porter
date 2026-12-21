@@ -236,12 +236,22 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
             sv = src.settings[key]
             T[key] = [sv[i] if i < len(sv) else T[key][0] for i in range(n)]
     if 'filament_self_index' in T:
-        T['filament_self_index'] = [str(i + 1) for i in range(n)]
+        # one entry per slot per hotend variant: the P2S stores 3 per slot ('1 1 1 2 2 2'), the A1 one. Bambu Studio
+        # can't load a project where this doesn't match filament_extruder_variant.
+        width = max(len(M._list(tpl.settings['filament_self_index'])) // tn, 1)   # from the template, before resizing
+        T['filament_self_index'] = [str(i + 1) for i in range(n) for _ in range(width)]
     sm = src.settings.get('flush_volumes_matrix') or []
     T['flush_volumes_matrix'] = sm if len(sm) == n * n else [('0' if i == j else '280') for i in range(n) for j in range(n)]
     T['flush_volumes_vector'] = ['140'] * (2 * n)
     if T.get('inherits_group'):
         T['inherits_group'] = [T['inherits_group'][0]] + [''] * n + [T['inherits_group'][-1]]
+    # every per-slot list must now hold the template's per-slot width for n slots, or the slicer can't load the file
+    for k in per | {'filament_self_index'}:
+        if k in T and k in tpl.settings and isinstance(T[k], list) and k not in dev and k != 'filament_dev_value_count':
+            w = len(M._list(tpl.settings[k])) // tn
+            if w and len(T[k]) != w * n:
+                raise SystemExit(f'Internal error: {k} has {len(T[k])} values for {n} slots (expected {w * n}). '
+                                 f'Nothing was written; please report this with the source file.')
     log.notes.append('Filaments: ' + '; '.join(f'slot {i + 1} {src.filaments[i]} -> {c}' for i, c in enumerate(chosen)))
 
     # ---- 2. carry the process settings you changed in the source ----

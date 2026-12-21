@@ -68,6 +68,7 @@ def calibrate(path, sid=None):
     entry['file'] = fname
     idx = [e for e in calibrations(sid) if e['file'] != fname] + [entry]
     write_atomic(os.path.join(d, 'index.json'), json.dumps(idx, indent=2, ensure_ascii=False).encode('utf-8'))
+    entry['has_objects'] = bool(re.search(r'<item ', pr.text('3D/3dmodel.model')))
     return sid, entry, dirty
 
 

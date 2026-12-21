@@ -68,7 +68,7 @@ Printer: nozzle_type  ["hardened_steel"]  printer settings stay stock
 Check against stock presets: Process 4, Filament 1 0, Filament 2 0, Printer 0
 
          source (orca)          result (bambu)
-plate 1  3h38m / 146.8 + 1.6 g  3h48m / 141.3 + 1.2 g
+plate 1  3h38m / 146.8 + 1.6 g  3h30m / 142.8 + 1.3 g
 ...
 ```
 
