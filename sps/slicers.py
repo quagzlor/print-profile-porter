@@ -15,7 +15,8 @@ KNOWN = {
     'snapmaker': ('Snapmaker_Orca',  'Snapmaker_Orca',  'snapmaker-orca.exe',  ['Snapmaker_Orca', 'Snapmaker Orca']),
     'anycubic':  ('AnycubicSlicerNext', 'AnycubicSlicerNext', 'AnycubicSlicerNext.exe', ['AnycubicSlicerNext']),
 }
-LOCAL_CONFIG = os.path.join(APPDATA, 'slicer-profile-sync', 'slicers.json')  # optional overrides / extra forks
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the tool's own folder
+LOCAL_CONFIG = os.path.join(ROOT, 'slicers.json')  # optional overrides / extra forks
 
 
 class Slicer:

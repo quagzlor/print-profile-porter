@@ -45,7 +45,7 @@ python -m sps convert "My print.3mf" --to bambu --slice
 python -m sps convert "My print.3mf" --to elegoo -o "My print E.3mf"
 ```
 
-Or `pip install .` and use `sps ...`.
+Or `pip install -e .` and use `sps ...` (editable, so calibrations stay in this folder).
 
 ### Making a calibration project
 
@@ -70,8 +70,10 @@ behind), `convert` tells you. `--reset-template` puts them back to stock.
 | `--slice` | slice source and result with their slicers and compare time and filament |
 | `--force` | overwrite the output |
 
-Calibrations live in `%APPDATA%\slicer-profile-sync` (set `SPS_DATA` to use another folder). Slicer install
-paths can be overridden in `%APPDATA%\slicer-profile-sync\slicers.json`:
+Calibrations are kept inside the tool's own folder, in `calibration\<slicer>\`, so copying the folder takes them
+along (set `SPS_DATA` to use another folder). `calibrate` copies the project you give it there, so the file you
+saved can live anywhere. The folder is git-ignored because calibrations are your own files. Slicer install paths
+can be overridden in `slicers.json` in the same folder:
 
 ```json
 {"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"}}

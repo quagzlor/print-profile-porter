@@ -11,7 +11,7 @@ import os, json, re, shutil, datetime
 from . import slicers, presets as P
 from .project import Project, same
 
-DATA = os.environ.get('SPS_DATA') or os.path.join(slicers.APPDATA, 'slicer-profile-sync')
+DATA = os.environ.get('SPS_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
                           r'gcode_flavor|host_|print_host|thumbnails|use_relative_e|z_offset|retract|wipe$|z_hop|'
                           r'deretraction|retraction|single_extruder|manual_filament|purge_in_prime|cooling_tube|'

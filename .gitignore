@@ -9,3 +9,6 @@ local/
 *.3mf
 *.gcode
 *.log
+# your calibrations and local slicer paths
+calibration/
+slicers.json
