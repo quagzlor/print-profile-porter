@@ -16,7 +16,10 @@ KNOWN = {
     'anycubic':  ('AnycubicSlicerNext', 'AnycubicSlicerNext', 'AnycubicSlicerNext.exe', ['AnycubicSlicerNext']),
 }
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the tool's own folder
-LOCAL_CONFIG = os.path.join(ROOT, 'slicers.json')  # optional overrides / extra forks
+# Optional overrides and extra forks, e.g. {"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"}} or a new fork
+# {"myfork": {"data_folder": "MyFork", "exe": "myfork.exe", "names": ["MyFork"]}}. Any field may be left out for a
+# slicer listed in KNOWN; data_folder and exe may be absolute paths.
+LOCAL_CONFIG = os.path.join(ROOT, 'slicers.json')
 
 
 class Slicer:
@@ -53,9 +56,12 @@ def discover():
     """{id: Slicer} for every Orca-family slicer with a settings folder on this computer."""
     found = {}
     table = dict(KNOWN)
-    if os.path.isfile(LOCAL_CONFIG):
-        for sid, v in json.load(open(LOCAL_CONFIG, encoding='utf-8')).items():
-            table[sid] = (v['data_folder'], v.get('program_folder', v['data_folder']), v['exe'], v.get('names', [sid]))
+    for sid, v in _local_config().items():
+        data, prog, exe, names = table.get(sid, (None, None, None, [sid]))
+        data = v.get('data_folder', data)
+        if not data or not (v.get('exe') or exe):
+            raise SystemExit(f'{LOCAL_CONFIG}: "{sid}" needs "data_folder" and "exe".')
+        table[sid] = (data, v.get('program_folder', prog or data), v.get('exe', exe), v.get('names', names))
     for sid, (data, prog, exe, names) in table.items():
         d = data if os.path.isabs(data) else os.path.join(APPDATA, data)
         if os.path.isdir(os.path.join(d, 'system')):
@@ -71,6 +77,19 @@ def discover():
             sid = re.sub(r'[^a-z0-9]+', '', name.lower())
             found[sid] = Slicer(sid, name, d, None, [name])
     return found
+
+
+def _local_config():
+    if not os.path.isfile(LOCAL_CONFIG):
+        return {}
+    try:
+        with open(LOCAL_CONFIG, encoding='utf-8') as f:
+            cfg = json.load(f)
+    except ValueError as e:
+        raise SystemExit(f'{LOCAL_CONFIG} is not valid JSON: {e}')
+    if not isinstance(cfg, dict) or not all(isinstance(v, dict) for v in cfg.values()):
+        raise SystemExit(f'{LOCAL_CONFIG} should map slicer ids to objects, e.g. {{"orca": {{"exe": "..."}}}}.')
+    return cfg
 
 
 def get(sid):

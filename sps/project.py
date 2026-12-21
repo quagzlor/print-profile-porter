@@ -1,6 +1,75 @@
-"""Read and write 3mf projects from Orca-family slicers without disturbing what we don't change."""
-import io, json, re, zipfile
+"""Read and write 3mf projects from Orca-family slicers without disturbing what we don't change.
+
+A 3mf is a zip. It is read into memory (never unpacked to disk), with limits so that a damaged or hostile file
+can't exhaust memory, and written back to a temporary file that replaces the target only once it is complete.
+"""
+import io, json, os, re, tempfile, zipfile
 from . import slicers
+
+# Limits for reading a 3mf. Real projects are a few MB to a few hundred MB unpacked.
+MAX_ENTRIES = 10_000
+MAX_ENTRY_BYTES = 1 << 30          # 1 GiB for any one file inside the zip
+MAX_TOTAL_BYTES = 2 << 30          # 2 GiB unpacked in all
+MAX_RATIO = 200                    # unpacked / packed; meshes compress ~5-20x, zip bombs ~1000x
+
+
+class BadProject(SystemExit):
+    """A file that isn't a readable slicer project. Shown to the user as a plain message, not a traceback."""
+
+
+def read_zip(path):
+    """(entry names in order, {name: bytes}) from a 3mf, refusing zip bombs and unsafe entry names."""
+    try:
+        z = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as e:
+        raise BadProject(f'{path}: not a readable 3mf ({e}).')
+    with z:
+        infos = z.infolist()
+        if len(infos) > MAX_ENTRIES:
+            raise BadProject(f'{path}: {len(infos)} entries inside; refusing (limit {MAX_ENTRIES}).')
+        total, files, order = 0, {}, []
+        for i in infos:
+            n = i.filename
+            if n.startswith(('/', '\\')) or '..' in re.split(r'[\\/]', n) or ':' in n:
+                raise BadProject(f'{path}: unsafe entry name {n!r}; refusing.')
+            if i.file_size > MAX_ENTRY_BYTES or (i.compress_size and i.file_size / i.compress_size > MAX_RATIO
+                                                  and i.file_size > 10 << 20):
+                raise BadProject(f'{path}: entry {n} unpacks to {i.file_size} bytes; refusing.')
+            total += i.file_size
+            if total > MAX_TOTAL_BYTES:
+                raise BadProject(f'{path}: unpacks to more than {MAX_TOTAL_BYTES} bytes; refusing.')
+            with z.open(i) as f:
+                data = f.read(i.file_size + 1)        # the declared size is checked, not trusted
+            if len(data) > i.file_size:
+                raise BadProject(f'{path}: entry {n} is larger than it claims; refusing.')
+            order.append(n)
+            files[n] = data
+    return order, files
+
+
+def write_atomic(path, data):
+    """Write bytes to path via a temporary file in the same folder, so a failure never leaves half a file."""
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix='.sps-', suffix='.tmp', dir=d)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def load_json(path):
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def same_file(a, b):
+    """True if two paths name the same file (case-insensitive on Windows, links followed)."""
+    na, nb = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
+    return na == nb or (os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b))
 
 # Per-filament options that a filament preset may not define but the project still stores once per slot.
 FILAMENT_SIDE = {
@@ -30,10 +99,16 @@ NOT_PER_FILAMENT = {'filament_map_mode', 'filament_type_map', 'flush_volumes_mat
 class Project:
     def __init__(self, path):
         self.path = path
-        with zipfile.ZipFile(path) as z:
-            self.order = z.namelist()
-            self.files = {n: z.read(n) for n in self.order}
-        self.settings = json.loads(self.files['Metadata/project_settings.config'])
+        self.order, self.files = read_zip(path)
+        if 'Metadata/project_settings.config' not in self.files:
+            raise BadProject(f'{path}: no Metadata/project_settings.config, so not an Orca-family slicer project.')
+        try:
+            self.settings = json.loads(self.files['Metadata/project_settings.config'])
+        except ValueError as e:
+            raise BadProject(f'{path}: project settings are not valid JSON ({e}).')
+        for name in ('3D/3dmodel.model', 'Metadata/model_settings.config'):
+            if re.search(rb'<!(DOCTYPE|ENTITY)', self.files.get(name, b'')[:4096]):
+                raise BadProject(f'{path}: {name} declares XML entities; refusing.')
         self.slicer_id = slicers.detect(self.text('Metadata/slice_info.config'), self.application())
 
     # ---- raw entries ----
@@ -50,14 +125,19 @@ class Project:
         return m.group(1) if m else ''
 
     def save(self, path):
+        """Write the project to path. Never writes over the file it was read from."""
+        if same_file(path, self.path):
+            raise SystemExit(f'Refusing to overwrite the source project {self.path}.')
         self.files['Metadata/project_settings.config'] = json.dumps(
             self.settings, indent=4, ensure_ascii=False).encode('utf-8')
-        names = sorted(self.files, key=lambda n: (n != '[Content_Types].xml', self.order.index(n) if n in self.order else 1e9))
+        # [Content_Types].xml first (3mf readers expect it), then the original order, then new entries
+        pos = {n: i for i, n in enumerate(self.order)}
+        names = sorted(self.files, key=lambda n: (n != '[Content_Types].xml', pos.get(n, len(pos))))
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
             for n in names:
                 z.writestr(n, self.files[n])
-        open(path, 'wb').write(buf.getvalue())
+        write_atomic(path, buf.getvalue())
 
     # ---- settings helpers ----
     @property
@@ -107,8 +187,8 @@ def norm(v, key=''):
             if re.fullmatch(r'-?\d+(\.\d+)?%?', s):
                 f = round(float(s.rstrip('%')), 6)
                 return ('%', f) if s.endswith('%') and f != 0 and not key.endswith('density') else f
-            if re.fullmatch(r'-?\d+(\.\d+)?[x,]-?\d+(\.\d+)?', s):
-                return tuple(round(float(p), 6) for p in re.split('[x,]', s))
+            if re.fullmatch(r'-?\d+(\.\d+)?[xX,]-?\d+(\.\d+)?', s):
+                return tuple(round(float(p), 6) for p in re.split('[xX,]', s))
             return s
         return x
     return [one(x) for x in v] if isinstance(v, list) else [one(v)]
@@ -116,6 +196,13 @@ def norm(v, key=''):
 
 def same(a, b, key=''):
     return norm(a, key) == norm(b, key)
+
+
+def same_spelling_aside(a, b, key=''):
+    """Like same(), but '45%' also equals '45': the slicers write some values with a % sign and their preset
+    files without one. Only for comparing a value the slicer wrote itself with its own preset."""
+    strip = lambda v: [x[1] if isinstance(x, tuple) and x and x[0] == '%' else x for x in norm(v, key)]
+    return strip(a) == strip(b)
 
 
 def show(v, n=60):

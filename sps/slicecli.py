@@ -1,5 +1,11 @@
-"""Slice every plate of a project with a slicer's own command line and read time and filament from the G-code."""
-import os, re, glob, json, subprocess, tempfile, shutil, zipfile
+"""Slice every plate of a project with a slicer's own command line and read time and filament from the G-code.
+
+The slicer is run on a copy of the project in a temporary folder (the original is never touched), as a plain
+argument list with no shell, with a time limit.
+"""
+import os, re, glob, json, subprocess, tempfile, shutil
+
+TIMEOUT = 60 * 60       # seconds for one project; a big multi-plate file takes a few minutes
 
 PAT = re.compile(r'^;\s*(estimated printing time \(normal mode\)|total estimated time|model printing time|'
                  r'filament used \[g\]|total filament weight \[g\]|total filament used \[g\]|max_z_height)\s*[:=]\s*(.*)$', re.I)
@@ -15,8 +21,13 @@ def fmt_time(s):
     return f'{h}h{m:02d}m'
 
 
+def _read_text(path):
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return f.read().strip()
+
+
 def stats(gcode):
-    lines = open(gcode, encoding='utf-8', errors='replace').read().splitlines()
+    lines = _read_text(gcode).splitlines()
     hits = {}
     for ln in lines[:500] + lines[-2000:]:
         m = PAT.match(ln)
@@ -33,14 +44,12 @@ def stats(gcode):
 
 
 def plate_count(project):
-    with zipfile.ZipFile(project) as z:
-        try:
-            return z.read('Metadata/model_settings.config').decode('utf-8', 'replace').count('<plate>') or 1
-        except KeyError:
-            return 1
+    from .project import read_zip
+    _, files = read_zip(project)
+    return files.get('Metadata/model_settings.config', b'').decode('utf-8', 'replace').count('<plate>') or 1
 
 
-def slice_all(exe, project, keep_dir=None):
+def slice_all(exe, project, keep_dir=None, timeout=TIMEOUT):
     """({plate number: stats}, problem text or None) for every plate, using the slicer's CLI (--slice 0).
     A slicer stops at the first plate that fails, so later plates are missing from the result."""
     if not exe or not os.path.isfile(exe):
@@ -49,12 +58,17 @@ def slice_all(exe, project, keep_dir=None):
     os.makedirs(work, exist_ok=True)
     src = os.path.join(work, 'in.3mf')
     shutil.copyfile(project, src)
-    r = subprocess.run([exe, '--slice', '0', '--outputdir', work, src], capture_output=True, text=True, cwd=work)
-    msgs = [open(p, encoding='utf-8', errors='replace').read().strip() for p in glob.glob(os.path.join(work, '*.log'))]
+    try:
+        r = subprocess.run([exe, '--slice', '0', '--outputdir', work, src], capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', cwd=work, timeout=timeout)
+        rc = r.returncode if r.returncode < 2 ** 31 else r.returncode - 2 ** 32   # Windows reports it unsigned
+    except subprocess.TimeoutExpired:
+        rc = f'timeout after {timeout} s'
+    msgs = [_read_text(p) for p in glob.glob(os.path.join(work, '*.log'))]
     rj = os.path.join(work, 'result.json')
     if os.path.isfile(rj):
         try:
-            j = json.load(open(rj, encoding='utf-8'))
+            j = json.loads(_read_text(rj))
             if j.get('error_string'):
                 msgs.append(f'plate {j.get("plate_index", "?")}: {j["error_string"].strip()}')
         except ValueError:
@@ -64,7 +78,6 @@ def slice_all(exe, project, keep_dir=None):
         out[int(re.findall(r'\d+', os.path.basename(g))[0])] = stats(g)
     if not keep_dir:
         shutil.rmtree(work, ignore_errors=True)
-    rc = r.returncode if r.returncode < 2 ** 31 else r.returncode - 2 ** 32
     problem = None
     if rc != 0 or not out:
         problem = f'{os.path.basename(exe)} exit {rc}' + (': ' + ' '.join(m for m in msgs if m) if any(msgs) else '')

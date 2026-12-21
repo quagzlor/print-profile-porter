@@ -70,6 +70,16 @@ def object_settings(settings_xml):
     return out
 
 
+def plates(settings_xml):
+    """[(plate number, [object ids on it])] from model_settings.config. Plates without a number are skipped."""
+    out = []
+    for pl in re.findall(r'<plate>(.*?)</plate>', settings_xml, re.S):
+        m = re.search(r'key="plater_id" value="(\d+)"', pl)
+        if m:
+            out.append((int(m.group(1)), re.findall(r'key="object_id" value="(\d+)"', pl)))
+    return out
+
+
 def _mat(t):
     a = [float(x) for x in (t or '1 0 0 0 1 0 0 0 1 0 0 0').split()]
     return a
@@ -107,14 +117,18 @@ def item_footprints(files):
             pts = [(float(a), float(b), float(c)) for a, b, c in VERT.findall(m.group(1))] if m else []
             hull[key] = pts
         return hull[key]
-    main = files['3D/3dmodel.model'].decode('utf-8')
+    main = files['3D/3dmodel.model'].decode('utf-8', 'replace')
     objs = {o.group(1): o.group(2) for o in re.finditer(r'<object id="(\d+)"[^>]*>(.*?)</object>', main, re.S)}
     out = {}
     for oid, t in re.findall(r'<item objectid="(\d+)"[^>]*?transform="([^"]*)"', main):
         it = _mat(t)
         xs, ys = [], []
-        for c in re.finditer(r'<component ([^>]*)/>', objs.get(oid, '')):
-            attrs = dict(re.findall(r'([\w:]+)="([^"]*)"', c.group(1)))
+        comps = list(re.finditer(r'<component ([^>]*)/>', objs.get(oid, '')))
+        # Orca/Bambu store each part as a component pointing at a mesh in 3D/Objects/; other tools put the mesh
+        # in the object itself.
+        parts = [(dict(re.findall(r'([\w:]+)="([^"]*)"', c.group(1)))) for c in comps] or \
+                [{'objectid': oid, 'p:path': '/3D/3dmodel.model'}]
+        for attrs in parts:
             path = attrs.get('p:path', '/3D/3dmodel.model')
             m = _compose(it, _mat(attrs.get('transform')))
             for p in verts(path, attrs['objectid']):
@@ -155,17 +169,14 @@ def relayout_plates(files, src_settings, dst_settings, multi=None):
     (s_bed, _), (d_bed, d_ex) = _bed(src_settings), _bed(dst_settings)
     sw, sh = s_bed[2] - s_bed[0], s_bed[3] - s_bed[1]
     dw, dh = d_bed[2] - d_bed[0], d_bed[3] - d_bed[1]
-    ms = files['Metadata/model_settings.config'].decode('utf-8')
-    plates = []
-    for pl in re.findall(r'<plate>(.*?)</plate>', ms, re.S):
-        idx = int(re.search(r'key="plater_id" value="(\d+)"', pl).group(1))
-        plates.append((idx, re.findall(r'key="object_id" value="(\d+)"', pl)))
-    n = max([i for i, _ in plates] or [1])
+    ms = files.get('Metadata/model_settings.config', b'').decode('utf-8', 'replace')
+    plate_list = plates(ms)
+    n = max([i for i, _ in plate_list] or [1])
     cols = max(1, math.ceil(math.sqrt(n)))
     foot = item_footprints(files)
     main = files['3D/3dmodel.model'].decode('utf-8')
     shift, warn, info = {}, [], {}
-    for idx, oids in plates:
+    for idx, oids in plate_list:
         col, row = (idx - 1) % cols, (idx - 1) // cols
         boxes = [foot[o] for o in oids if o in foot]
         if not boxes:
@@ -260,11 +271,7 @@ def plate_extruders(settings_xml):
     obj = {}
     for om in re.finditer(r'<object id="(\d+)"[^>]*>(.*?)</object>', settings_xml, re.S):
         obj[om.group(1)] = set(re.findall(r'<metadata key="extruder" value="(\d+)"/>', om.group(2))) or {'1'}
-    out = {}
-    for pl in re.findall(r'<plate>(.*?)</plate>', settings_xml, re.S):
-        idx = int(re.search(r'key="plater_id" value="(\d+)"', pl).group(1))
-        out[idx] = set().union(*[obj.get(o, {'1'}) for o in re.findall(r'key="object_id" value="(\d+)"', pl)] or [set()])
-    return out
+    return {idx: set().union(set(), *[obj.get(o, {'1'}) for o in oids]) for idx, oids in plates(settings_xml)}
 
 
 def _list(v):

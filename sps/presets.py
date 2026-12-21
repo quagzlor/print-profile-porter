@@ -1,5 +1,6 @@
 """Read a slicer's system and user presets and resolve them the way the slicer does."""
-import os, json
+import os
+from .project import load_json
 
 TYPES = ('machine', 'process', 'filament')
 # Keys that describe a preset rather than set anything.
@@ -58,7 +59,7 @@ class Presets:
         if not paths:
             raise KeyError(f'{t} preset not installed: {name}')
         path = self._pick(paths, near)
-        j = json.load(open(path, encoding='utf-8'))
+        j = load_json(path)
         base = self.resolve(t, j['inherits'], path, _depth + 1) if j.get('inherits') else {}
         for inc in j.get('include') or []:
             base.update({k: v for k, v in self.resolve(t, inc, path, _depth + 1).items() if k not in META})
@@ -75,7 +76,7 @@ class Presets:
         seen, cur = [], name
         while cur in self.user[t] and cur not in seen:
             seen.append(cur)
-            cur = json.load(open(self.user[t][cur][0], encoding='utf-8')).get('inherits', '')
+            cur = load_json(self.user[t][cur][0]).get('inherits', '')
             if cur in self.idx[t]:
                 return cur, f'user preset "{name}", inherits from it'
         if hint and hint in self.idx[t]:
@@ -87,8 +88,8 @@ class Presets:
         out = []
         for name, paths in self.idx[t].items():
             try:
-                j = json.load(open(paths[0], encoding='utf-8'))
-            except Exception:
+                j = load_json(paths[0])
+            except (OSError, ValueError):                 # a broken preset file: skip it, as the slicer does
                 continue
             if str(j.get('instantiation', '')).lower() == 'true':
                 out.append(name)

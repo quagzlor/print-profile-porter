@@ -9,7 +9,12 @@ A baseline comes from, in order of preference:
 """
 import os, json, re, shutil, datetime
 from . import slicers, presets as P
-from .project import Project, same
+from .project import Project, same, load_json, write_atomic, same_file
+
+# Per-slot bookkeeping, not settings: a slot's colour, its own number, and how many drying values Bambu stores for
+# each slot. A default project's second slot differs in these from the first without anything having been changed.
+SLOT_IDENTITY = {'filament_colour', 'filament_multi_colour', 'filament_self_index', 'filament_dev_value_count',
+                 'filament_ids', 'default_filament_colour', 'filament_colour_type'}
 
 DATA = os.environ.get('SPS_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
@@ -30,8 +35,15 @@ def _cal_dir(sid):
 
 
 def calibrations(sid):
+    """Registered calibrations for a slicer whose file is still there."""
     p = os.path.join(_cal_dir(sid), 'index.json')
-    return json.load(open(p, encoding='utf-8')) if os.path.isfile(p) else []
+    if not os.path.isfile(p):
+        return []
+    try:
+        idx = load_json(p)
+    except ValueError as e:
+        raise SystemExit(f'{p} is damaged ({e}). Delete it and run `sps calibrate` again.')
+    return [e for e in idx if os.path.isfile(os.path.join(_cal_dir(sid), e.get('file', '')))]
 
 
 def calibrate(path, sid=None):
@@ -49,11 +61,13 @@ def calibrate(path, sid=None):
              'added': datetime.date.today().isoformat(), 'had_changes': dirty}
     d = _cal_dir(sid)
     os.makedirs(d, exist_ok=True)
-    fname = re.sub(r'[<>:"/\\|?*]', '_', f'{entry["printer"]}__{entry["process"]}') + '.3mf'
-    shutil.copyfile(path, os.path.join(d, fname))
+    fname = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', f'{entry["printer"]}__{entry["process"]}') + '.3mf'
+    dest = os.path.join(d, fname)
+    if not same_file(path, dest):                      # calibrating the stored copy again: nothing to copy
+        shutil.copyfile(path, dest)
     entry['file'] = fname
     idx = [e for e in calibrations(sid) if e['file'] != fname] + [entry]
-    json.dump(idx, open(os.path.join(d, 'index.json'), 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
+    write_atomic(os.path.join(d, 'index.json'), json.dumps(idx, indent=2, ensure_ascii=False).encode('utf-8'))
     return sid, entry, dirty
 
 
@@ -157,7 +171,7 @@ def changes(pr, use_calibration=True):
             for k in keys:
                 mine = pr.slot(k, slot) if t == 'filament' else s[k]
                 ref = cal.slot(k, cslot) if t == 'filament' else cs[k]
-                if k in P.META:
+                if k in P.META or (t == 'filament' and k in SLOT_IDENTITY):
                     continue
                 if not same(mine, ref, k):
                     rows.append((k, mine, ref) if 'gcode' not in k else
@@ -166,7 +180,7 @@ def changes(pr, use_calibration=True):
             return
         base, how = sysv
         if base is not None:
-            skip = fil_keys if t != 'filament' else ()
+            skip = (fil_keys | per_fil) if t != 'filament' else SLOT_IDENTITY   # per-slot keys are filament ones
             rows = _diff(s, base, base.keys(), slot, pr.n, skip)
             out.sections.append((label, name, f'system preset {os.path.basename(base["_path"])[:-5]} ({how})', rows))
             return
@@ -185,7 +199,7 @@ def changes(pr, use_calibration=True):
     found = {k for _, _, _, rows in out.sections for k, _, _ in rows}
     recorded_all = set(rec['process']) | set(rec['machine']) | {k for f in rec['filament'] for k in f}
     hidden = sorted(found - recorded_all - {'filament_settings_id'})
-    if hidden and recorded_all is not None:
+    if hidden:
         out.notes.append('Changed but not in the slicer\'s own record (different_settings_to_system): '
                          + ', '.join(hidden))
     return out

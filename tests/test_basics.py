@@ -1,0 +1,209 @@
+"""Tests that need no slicer installed: python -m unittest discover -s tests
+
+Each test builds the small 3mf files it needs in a temporary folder.
+"""
+import json, os, sys, tempfile, unittest, zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sps import project as PJ, model as M, convert as C, baseline as B, slicers as S   # noqa: E402
+
+CUBE = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x in (0, 10) for y in (0, 10) for z in (0, 10))
+
+
+def model_xml(items):
+    """3dmodel.model with one 10 mm cube object per (object id, x, y) placed by its build item."""
+    objs = ''.join(f'<object id="{o}" type="model"><mesh><vertices>{CUBE}</vertices><triangles/></mesh></object>'
+                   for o, _, _ in items)
+    build = ''.join(f'<item objectid="{o}" transform="1 0 0 0 1 0 0 0 1 {x} {y} 0"/>' for o, x, y in items)
+    return ('<?xml version="1.0" encoding="UTF-8"?><model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+            '<metadata name="Application">OrcaSlicer-2.3.0</metadata>'
+            f'<resources>{objs}</resources><build>{build}</build></model>')
+
+
+def settings_xml(plates, extruders=None):
+    """model_settings.config: plates = {plate number: [object ids]}, extruders = {object id: filament}."""
+    extruders = extruders or {}
+    objs = ''.join(f'<object id="{o}"><metadata key="name" value="obj{o}"/>'
+                   f'<metadata key="extruder" value="{extruders.get(o, 1)}"/></object>'
+                   for ids in plates.values() for o in ids)
+    pls = ''.join(f'<plate><metadata key="plater_id" value="{p}"/>'
+                  + ''.join(f'<model_instance><metadata key="object_id" value="{o}"/></model_instance>' for o in ids)
+                  + '</plate>' for p, ids in plates.items())
+    return f'<?xml version="1.0"?><config>{objs}{pls}</config>'
+
+
+def make_3mf(path, settings=None, entries=None, plates=None, items=None, extruders=None):
+    settings = settings or {'printer_settings_id': 'P', 'print_settings_id': 'Q', 'filament_settings_id': ['F'],
+                            'printable_area': ['0x0', '270x0', '270x270', '0x270'], 'layer_height': '0.2'}
+    plates = plates or {1: ['1']}
+    items = items or [('1', 130, 130)]
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', '<Types/>')
+        z.writestr('3D/3dmodel.model', model_xml(items))
+        z.writestr('Metadata/model_settings.config', settings_xml(plates, extruders))
+        z.writestr('Metadata/project_settings.config', json.dumps(settings))
+        z.writestr('Metadata/slice_info.config', '<config><header><header_item key="X-BBL-Client-Name" value="OrcaSlicer"/>'
+                                                 '<header_item key="OrcaSlicer-Version" value="2.3"/></header></config>')
+        for n, data in (entries or {}).items():
+            z.writestr(n, data)
+    return path
+
+
+class Tmp(unittest.TestCase):
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.d = self._d.name
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def p(self, name):
+        return os.path.join(self.d, name)
+
+
+class SafeReading(Tmp):
+    def test_reads_a_normal_project(self):
+        pr = PJ.Project(make_3mf(self.p('a.3mf')))
+        self.assertEqual(pr.settings['printer_settings_id'], 'P')
+        self.assertEqual(pr.slicer_id, 'orca')
+
+    def test_refuses_path_traversal_names(self):
+        for bad in ('../evil.txt', '/abs.txt', 'C:/x.txt', 'Metadata/../../x'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(PJ.BadProject):
+                    PJ.Project(make_3mf(self.p('t.3mf'), entries={bad: 'x'}))
+
+    def test_refuses_zip_bomb(self):
+        with zipfile.ZipFile(self.p('bomb.3mf'), 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('Metadata/project_settings.config', '{}')
+            z.writestr('3D/big.model', b'\0' * (40 << 20))           # 40 MB of zeros packs to ~40 KB
+        with self.assertRaises(PJ.BadProject):
+            PJ.Project(self.p('bomb.3mf'))
+
+    def test_refuses_xml_entities(self):
+        path = make_3mf(self.p('e.3mf'))
+        pr_files = PJ.read_zip(path)[1]
+        with zipfile.ZipFile(self.p('e2.3mf'), 'w') as z:
+            for n, data in pr_files.items():
+                z.writestr(n, b'<!DOCTYPE x [<!ENTITY a "aaaa">]>' + data if n == '3D/3dmodel.model' else data)
+        with self.assertRaises(PJ.BadProject):
+            PJ.Project(self.p('e2.3mf'))
+
+    def test_not_a_zip_is_a_clear_error(self):
+        open(self.p('x.3mf'), 'w').write('hello')
+        with self.assertRaises(PJ.BadProject):
+            PJ.Project(self.p('x.3mf'))
+
+    def test_not_a_slicer_project(self):
+        with zipfile.ZipFile(self.p('y.3mf'), 'w') as z:
+            z.writestr('3D/3dmodel.model', '<model/>')
+        with self.assertRaises(PJ.BadProject):
+            PJ.Project(self.p('y.3mf'))
+
+
+class SafeWriting(Tmp):
+    def test_never_overwrites_its_source(self):
+        src = make_3mf(self.p('Src.3mf'))
+        pr = PJ.Project(src)
+        before = open(src, 'rb').read()
+        for same in (src, self.p('src.3MF') if os.name == 'nt' else src):
+            with self.assertRaises(SystemExit):
+                pr.save(same)
+        self.assertEqual(open(src, 'rb').read(), before)
+
+    def test_save_round_trips_and_leaves_no_temp_files(self):
+        pr = PJ.Project(make_3mf(self.p('a.3mf')))
+        pr.settings['layer_height'] = '0.12'
+        pr.save(self.p('b.3mf'))
+        self.assertEqual(PJ.Project(self.p('b.3mf')).settings['layer_height'], '0.12')
+        self.assertEqual(zipfile.ZipFile(self.p('b.3mf')).namelist()[0], '[Content_Types].xml')
+        self.assertEqual(sorted(os.listdir(self.d)), ['a.3mf', 'b.3mf'])
+
+
+class Values(unittest.TestCase):
+    def test_same_treats_slicer_spellings_as_equal(self):
+        self.assertTrue(PJ.same('12', '12.0'))
+        self.assertTrue(PJ.same('0%', '0'))
+        self.assertTrue(PJ.same('15%', '15', 'sparse_infill_density'))
+        self.assertTrue(PJ.same(['0.4'], '0.4'))
+        self.assertTrue(PJ.same('0.5,0.5', '0.5x0.5'))
+        self.assertFalse(PJ.same('15%', '15', 'top_shell_thickness'))
+        self.assertFalse(PJ.same('3', '2'))
+
+    def test_filament_words(self):
+        self.assertEqual(C._quals('Sunlu PLA Silk Dual @Qidi Q2 0.4 nozzle', 'PLA'), {'silk', 'dual'})
+        self.assertEqual(C._quals('Bambu PLA Basic @BBL A1', 'PLA'), {'basic'})
+        self.assertEqual(C._quals('Elegoo PLA+ @ECC2', 'PLA'), {'plus'})
+
+    def test_num(self):
+        self.assertEqual(C._num(['220']), 220.0)
+        self.assertEqual(C._num('nil'), 0.0)
+        self.assertEqual(C._num(None, 5), 5)
+
+
+class Plates(Tmp):
+    def test_plate_extruders(self):
+        xml = settings_xml({1: ['1', '2'], 2: ['3']}, {'2': 2})
+        self.assertEqual(M.plate_extruders(xml), {1: {'1', '2'}, 2: {'1'}})
+
+    def test_plate_without_number_is_skipped(self):
+        xml = settings_xml({1: ['1']}).replace('</config>', '<plate><metadata key="x" value="y"/></plate></config>')
+        self.assertEqual(M.plates(xml), [(1, ['1'])])
+
+    def test_relayout_centres_plate_on_smaller_bed(self):
+        pr = PJ.Project(make_3mf(self.p('a.3mf'), items=[('1', 130, 130)]))
+        dst = {'printable_area': ['0x0', '256x0', '256x256', '0x256']}
+        main, warn, moved, info = M.relayout_plates(pr.files, pr.settings, dst)
+        self.assertEqual((moved, warn), (1, []))
+        pr.files['3D/3dmodel.model'] = main.encode()
+        (x0, y0, x1, y1), = M.item_footprints(pr.files).values()
+        self.assertAlmostEqual((x0 + x1) / 2, 128)
+        self.assertAlmostEqual((y0 + y1) / 2, 128)
+
+    def test_wipe_tower_moves_clear_of_models(self):
+        settings = {'printable_area': ['0x0', '256x0', '256x256', '0x256'], 'prime_tower_width': '35',
+                    'wipe_tower_x': ['100'], 'wipe_tower_y': ['100']}
+        info = {1: {'off': (0, 0), 'boxes': [(90, 90, 160, 160)]}}
+        xs, ys, notes = M.place_wipe_towers(settings, settings, info, 1, multi={1})
+        x, y = float(xs[0]), float(ys[0])
+        # tower footprint (brim 3, width 35, depth ~25) plus the 3 mm margin must not touch the model's box
+        self.assertTrue(x + 38 + 3 <= 90 or x - 6 >= 160 or y + 28 + 3 <= 90 or y - 6 >= 160, (x, y))
+        self.assertTrue(notes)
+
+
+class LocalConfig(Tmp):
+    def test_readme_example_override_works(self):
+        appdata = self.p('AppData')
+        os.makedirs(os.path.join(appdata, 'OrcaSlicer', 'system'))
+        exe = self.p('orca-slicer.exe')
+        open(exe, 'w').close()
+        cfg = self.p('slicers.json')
+        json.dump({'orca': {'exe': exe}}, open(cfg, 'w'))
+        with mock.patch.object(S, 'APPDATA', appdata), mock.patch.object(S, 'LOCAL_CONFIG', cfg), \
+                mock.patch.object(S, 'PROGRAM_DIRS', []):
+            found = S.discover()
+        self.assertEqual(found['orca'].exe, exe)
+
+    def test_bad_config_is_a_clear_error(self):
+        cfg = self.p('slicers.json')
+        open(cfg, 'w').write('{not json')
+        with mock.patch.object(S, 'LOCAL_CONFIG', cfg):
+            with self.assertRaises(SystemExit):
+                S.discover()
+
+
+class Calibration(Tmp):
+    def test_calibrate_copies_into_the_store_and_lists_it(self):
+        src = make_3mf(self.p('Default.3mf'))
+        with mock.patch.object(B, 'DATA', self.p('store')):
+            sid, entry, dirty = B.calibrate(src)
+            self.assertEqual((sid, dirty), ('orca', []))
+            self.assertEqual([e['file'] for e in B.calibrations('orca')], [entry['file']])
+            B.calibrate(os.path.join(B._cal_dir('orca'), entry['file']))   # the stored copy itself: no error
+            self.assertEqual(len(B.calibrations('orca')), 1)
+        self.assertTrue(os.path.isfile(src))
+
+
+if __name__ == '__main__':
+    unittest.main()

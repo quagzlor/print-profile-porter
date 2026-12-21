@@ -7,7 +7,7 @@ presets, and then applies only the process settings you changed in the source.
 """
 import copy, json, os, re
 from . import slicers, presets as P, model as M
-from .project import Project, same, show
+from .project import Project, same, same_spelling_aside, show
 from .baseline import changes, calibration_project, nozzle_of
 
 BRAND = {'BBL': 'bambu', 'Elegoo': 'elegoo', 'Qidi': 'qidi', 'Creality': 'creality', 'Snapmaker': 'snapmaker',
@@ -43,7 +43,22 @@ DEPENDS = {
     'ironing_type': ('ironing_pattern', 'ironing_flow', 'ironing_spacing'),
     'brim_type': ('brim_width', 'brim_object_gap'),
 }
+# Values a slicer writes into every project it saves that differ from its own preset files (seen in Elegoo Slicer
+# 1.5: the CC2 preset says 65). A fresh default from that slicer has them, so they are reported as such.
+APP_WRITTEN = {('elegoo', 'extruder_clearance_radius')}
 HF_WORDS = {'hf', 'hyper', 'highspeed', 'hs', 'rapid'}   # high-flow lines under different brand names
+
+# How pick_filament ranks stock filaments (lower is better). Brand outweighs everything, so a Bambu printer gets
+# Bambu filament; then the kind of filament (Silk, Wood, Matte...); then small tie-breakers.
+SCORE_OWN_BRAND = -1000        # the printer maker's own filament
+SCORE_SHARED_WORD = -500       # each descriptive word both names have (Silk -> Silk)
+SCORE_EXTRA_WORD = 300         # each word only the stock one has (Translucent, CF, Palette...)
+SCORE_MISSING_WORD = 100       # each word only the source has
+SCORE_HF_MISMATCH = 150        # high-flow vs normal line
+SCORE_PRINTER_VARIANT = -150   # the preset made for this printer ('@BBL A1') rather than a generic one
+SCORE_GENERIC_BASE = 100       # '@System' / '@base' presets
+SCORE_PER_MM3S = 2             # per mm3/s of max volumetric speed difference
+SCORE_PER_DEGREE = 0.5         # per degree C of nozzle temperature difference
 
 
 def _quals(name, ftype):
@@ -52,6 +67,15 @@ def _quals(name, ftype):
     words = {re.sub(r'\d+$', '', w) for w in re.split(r'[\s_\-+()/]+', head) if w}
     return {w for w in words if w and w not in VENDOR_WORDS and w != (ftype or '').lower()
             and not re.fullmatch(r'[\d.]+', w)}
+
+
+def _num(v, default=0.0):
+    """First value of a preset field as a float ('220', ['220'], ['nil'] or missing all work)."""
+    v = v[0] if isinstance(v, list) and v else v
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
 
 
 def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp, prefer_suffix=None):
@@ -72,27 +96,25 @@ def pick_filament(ps, printer, want_type, src_name, src_maxvol, src_temp, prefer
             continue
         cp = r.get('compatible_printers') or []
         cond = r.get('compatible_printers_condition') or ''
-        if cp and printer not in cp:
+        if cp and printer not in cp:               # listed for other printers only
             continue
-        if not cp and cond and printer.split(' ')[0].lower() not in cond.lower() and printer not in cond:
-            pass
+        # (compatible_printers_condition expressions are not evaluated; brand and name scoring decide instead)
         fvendor = ' '.join(r.get('filament_vendor') or []).lower()
         score = 0.0
         if brand and (brand in fvendor or brand in name.lower()):
-            score -= 1000
+            score += SCORE_OWN_BRAND
         have = _quals(name, ftype)
-        score -= 500 * len(want & have)                 # same kind: Silk -> Silk, Wood -> Wood
-        score += 300 * len(have - want - PLAIN_WORDS)   # extra kind the source isn't: Palette, Translucent, CF
-        score += 100 * len(want - have)                 # kind the stock one lacks
+        score += SCORE_SHARED_WORD * len(want & have)
+        score += SCORE_EXTRA_WORD * len(have - want - PLAIN_WORDS)
+        score += SCORE_MISSING_WORD * len(want - have)
         is_hf = bool(HF_WORDS & set(name.lower().split('@')[0].split()))
-        score += 0 if is_hf == hf else 150
+        score += 0 if is_hf == hf else SCORE_HF_MISMATCH
         if prefer_suffix and name.endswith('@' + prefer_suffix):
-            score -= 150                                 # the printer's own variant, not a generic @System one
+            score += SCORE_PRINTER_VARIANT
         if '@system' in name.lower() or '@base' in name.lower():
-            score += 100
-        mv = float((r.get('filament_max_volumetric_speed') or ['0'])[0] or 0)
-        nt = float((r.get('nozzle_temperature') or ['0'])[0] or 0)
-        score += abs(mv - src_maxvol) * 2 + abs(nt - src_temp) * 0.5
+            score += SCORE_GENERIC_BASE
+        mv, nt = _num(r.get('filament_max_volumetric_speed')), _num(r.get('nozzle_temperature'))
+        score += abs(mv - src_maxvol) * SCORE_PER_MM3S + abs(nt - src_temp) * SCORE_PER_DEGREE
         if best_score is None or score < best_score:
             best, best_score = name, score
     return best
@@ -129,6 +151,8 @@ def pick_process(ps, printer, template_process, want_lh, src_name):
 
 def convert(src_path, target, out_path, template=None, filaments=None, log=None, reset_template=False,
             allow_nozzle_change=False):
+    """Build the converted project. Writes it to out_path, or with out_path None only works out what would change
+    (a dry run). Returns (out_path, Log, chosen filament presets, the converted Project)."""
     log = log or Log()
     src = Project(src_path)
     sl = slicers.get(target)
@@ -164,8 +188,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
             chosen.append(filaments[i] if len(filaments) > i else filaments[-1])
             continue
         ftype = (src.slot('filament_type', i) or [''])[0]
-        mv = float((src.slot('filament_max_volumetric_speed', i) or ['0'])[0] or 0)
-        nt = float((src.slot('nozzle_temperature', i) or ['0'])[0] or 0)
+        mv, nt = _num(src.slot('filament_max_volumetric_speed', i)), _num(src.slot('nozzle_temperature', i))
         sfx = next((f.split('@', 1)[1] for f in tpl.filaments if '@' in f), None)
         pick = pick_filament(ps, printer, ftype, src.filaments[i], mv, nt, prefer_suffix=sfx)
         if not pick:
@@ -182,12 +205,13 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     # filament_dev_value_count; take each slot's values straight from its stock preset.
     dev = sorted(k for k in fil_keys if k.startswith('filament_dev_') and k != 'filament_dev_value_count'
                  and all(k in r for r in resolved))
-    counts = []
+    counts, uneven = [], False
     for k in dev:
         vals = [r[k] if isinstance(r[k], list) else [r[k]] for r in resolved]
         T[k] = [x for v in vals for x in v]
         counts.append(f'{k}:{",".join(str(len(v)) for v in vals)}')
-    if dev and ('filament_dev_value_count' in T or any(len(v) != 1 for v in vals)):
+        uneven = uneven or any(len(v) != 1 for v in vals)
+    if dev and ('filament_dev_value_count' in T or uneven):
         T['filament_dev_value_count'] = counts
     for k in per:
         if k in dev or k == 'filament_dev_value_count':
@@ -254,6 +278,15 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         hidden = [k for k in sysp if k not in P.META and k in tpl.settings and k not in per and k not in fil_keys
                   and not same(tpl.settings[k], sysp[k], k)
                   and k not in (rec_t['machine'] if label == 'printer' else rec_t['process'])]
+        # differences in spelling only ('45%' vs '45.0'): use the stock spelling so nothing reads as changed
+        for k in [k for k in hidden if same_spelling_aside(tpl.settings[k], sysp[k], k)]:
+            T[k] = _as_shape(sysp[k], T[k])
+            hidden.remove(k)
+        known = [k for k in hidden if (target, k) in APP_WRITTEN]
+        if known and not reset_template:
+            log.notes.append(f'{sl.label} writes its own value for {", ".join(known)} into every project it saves, '
+                             f'so a default saved from it has that too; it is not a change of yours.')
+            hidden = [k for k in hidden if k not in known]
         if hidden and reset_template:
             for k in hidden:
                 T[k] = _as_shape(sysp[k], T[k])
@@ -340,5 +373,6 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
             log.notes.append(f'{where}: per-object setting {k}={v} is not a {sl.label} setting; it will be ignored.')
         elif k == 'brim_type' and v == 'brim_ears' and target == 'bambu':
             log.notes.append(f'{where}: brim ears are painted by hand in Bambu Studio, so none print until you paint them.')
-    out.save(out_path)
-    return out_path, log, chosen
+    if out_path:
+        out.save(out_path)
+    return out_path, log, chosen, out
