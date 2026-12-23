@@ -1,15 +1,17 @@
 """profile-port - print-profile-porter command line.
 
+  profile-port home [ID]                                 show or set your home slicer, the one you design in
   profile-port slicers                                   Orca-family slicers found on this computer
   profile-port calibrate <default.3mf> [--slicer ID]     register a default project as that slicer's baseline
   profile-port calibrations                              list registered baselines
   profile-port report <project.3mf>... [--out FILE.md]   what each project changed from its slicer's defaults
-  profile-port convert <source.3mf> --to ID [--template T.3mf] [--filament NAME ...] [-o OUT.3mf] [--slice] [--dry-run]
-                                                         rebuild a project for another slicer on its stock presets
+  profile-port convert <source.3mf> [--to ID] [--slice] [--dry-run]
+                                                         rebuild a project for your other slicers (or just one) on
+                                                         their stock presets; `convert -h` lists every option
   profile-port slice <project.3mf> [--slicer ID]         slice every plate with the slicer's own CLI; time and grams
 """
-import argparse, os
-from . import __version__, slicers, baseline, convert as C, slicecli
+import argparse, os, sys
+from . import __version__, slicers, baseline, convert as C, settings, slicecli
 from .project import Project, same_file
 
 
@@ -17,6 +19,16 @@ def _table(rows, head):
     w = [max(len(str(r[i])) for r in rows + [head]) for i in range(len(head))]
     line = lambda r: '  '.join(str(c).ljust(w[i]) for i, c in enumerate(r))
     return '\n'.join([line(head), line(['-' * x for x in w])] + [line(r) for r in rows])
+
+
+def cmd_home(a):
+    if a.slicer:
+        known = sorted(set(slicers.KNOWN) | set(slicers.discover()))
+        if a.slicer not in known:
+            raise SystemExit(f'I don\'t know a slicer called "{a.slicer}". Use one of: {", ".join(known)}.')
+        settings.set_home(a.slicer)
+    home = settings.load().get('home')
+    print(f'Home slicer: {home}' if home else 'No home slicer yet. Set it with: profile-port home orca')
 
 
 def cmd_slicers(a):
@@ -65,11 +77,13 @@ def cmd_report(a):
 
 
 def _slice_table(projects):
-    """projects: [(label, path, slicer id)] -> printable comparison table."""
+    """projects: [(label, path, slicer id)] -> (printable comparison table, True if every one sliced fully)."""
     res, problems = [], []
     for label, path, sid in projects:
-        s = slicers.get(sid)
-        r, problem = slicecli.slice_all(s.exe, path)
+        try:
+            r, problem = slicecli.slice_all(slicers.get(sid).exe, path)
+        except SystemExit as e:                               # keep the results of the others
+            r, problem = {}, str(e)
         res.append((label, r))
         if problem:
             problems.append(f'{label}: {problem}')
@@ -81,17 +95,43 @@ def _slice_table(projects):
             st = r.get(p)
             row.append('not sliced' if not st else f'{slicecli.fmt_time(st["seconds"])} / ' + ' + '.join(f'{g:.1f}' for g in st['grams']) + ' g')
         rows.append(row)
-    return _table(rows, ['', *[l for l, _ in res]]) + ''.join(f'\n! {p}' for p in problems)
+    return _table(rows, ['', *[l for l, _ in res]]) + ''.join(f'\n! {p}' for p in problems), not problems
 
 
-def cmd_convert(a):
-    out = a.out or os.path.splitext(a.source)[0] + f' {a.to}.3mf'
+def _targets(a, src, cfg):
+    """([slicer ids to convert to], [(slicer id, why it is skipped)])."""
+    if a.to:
+        return list(dict.fromkeys(a.to)), []
+    home, sid = cfg.get('home'), src.slicer_id
+    if not home:
+        raise SystemExit('Set your home slicer first (profile-port home orca), or say which one you want with --to.')
+    if sid != home:
+        raise SystemExit(f'{os.path.basename(a.source)} was made in {sid}, not your home slicer ({home}). '
+                         f'Say what to convert it to with --to.')
+    found, nozzle = slicers.discover(), baseline.nozzle_of(src.settings)
+    todo, skipped = [], []
+    for t in dict.fromkeys(cfg.get('to') or found):
+        if t == sid:
+            continue
+        cals = baseline.calibrations(t)
+        if t not in found:
+            skipped.append((t, 'not installed'))
+        elif not cals:
+            skipped.append((t, 'no calibration'))
+        elif not a.allow_nozzle_change and nozzle and nozzle not in [c['nozzle'] for c in cals]:
+            skipped.append((t, f'no calibration for a {nozzle} mm nozzle'))
+        else:
+            todo.append(t)
+    return todo, skipped
+
+
+def _convert_one(a, sid, out):
     for name, p in (('source', a.source), ('template', a.template)):
         if p and same_file(out, p):
             raise SystemExit(f'Refusing to overwrite the {name} project {p}; choose another -o.')
     if not a.dry_run and os.path.exists(out) and not a.force:
         raise SystemExit(f'{out} exists; pass --force to replace it.')
-    path, log, chosen, result = C.convert(a.source, a.to, None if a.dry_run else out, a.template, a.filament,
+    path, log, chosen, result = C.convert(a.source, sid, None if a.dry_run else out, a.template, a.filament,
                                           reset_template=a.reset_template, allow_nozzle_change=a.allow_nozzle_change)
     print(f'Dry run: nothing written (would write {out}).' if a.dry_run else f'Wrote {path}')
     for n in log.notes:
@@ -102,24 +142,69 @@ def cmd_convert(a):
     if log.not_carried:
         print('\nNot carried:')
         print(_table([[k, v, why] for k, v, why in log.not_carried], ['setting', 'source value', 'why']))
-    if a.dry_run:
-        return
-    md, ch = baseline.report_md(path, use_calibration=False)
-    print('\nCheck against stock presets: ' + ', '.join(f'{k} {v}' for k, v in ch.count().items()))
-    if a.slice:
-        src = Project(a.source)
-        print('\n' + _slice_table([(f'source ({src.slicer_id})', a.source, src.slicer_id), (f'result ({a.to})', path, a.to)]))
+    if not a.dry_run:
+        md, ch = baseline.report_md(path, use_calibration=False)
+        print('\nCheck against stock presets: ' + ', '.join(f'{k} {v}' for k, v in ch.count().items()))
+
+
+def cmd_convert(a):
+    cfg = settings.load()
+    for k in ('slice', 'reset_template', 'allow_nozzle_change'):          # what you type wins over settings.json
+        if getattr(a, k) is None:
+            setattr(a, k, cfg.get(k, False))
+    if len(a.to or []) != 1:
+        for option, value in (('-o', a.out), ('--template', a.template), ('--filament', a.filament)):
+            if value:
+                raise SystemExit(f'{option} only works for one slicer at a time; say which one with --to.')
+    src = Project(a.source)
+    todo, skipped = _targets(a, src, cfg)
+    folder = cfg.get('out_dir') or os.path.dirname(a.source)
+    name = os.path.splitext(os.path.basename(a.source))[0]
+    if cfg.get('out_dir') and not a.out and not a.dry_run:
+        os.makedirs(folder, exist_ok=True)
+    made, failed, sliced = [], [], True
+    for sid in todo:
+        out = a.out or os.path.join(folder, f'{name} {sid}.3mf')
+        if len(todo) > 1:
+            print(f'\n===== {sid} =====')
+        try:
+            _convert_one(a, sid, out)
+            made.append((sid, out))
+        except (SystemExit, Exception) as e:                               # one slicer's problem shouldn't stop the rest
+            if len(todo) == 1:
+                raise
+            print(f'{sid} failed: {e if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"}')
+            failed.append(sid)
+    if a.slice and made and not a.dry_run:
+        table, sliced = _slice_table([(f'source ({src.slicer_id})', a.source, src.slicer_id)]
+                                     + [(f'result ({sid})', out, sid) for sid, out in made])
+        print('\n' + table)
+    if skipped:
+        print()
+    for sid, why in skipped:
+        print(f'Skipped {sid}: {why}.')
+    if failed:
+        print(f'Failed: {", ".join(failed)}. See above for why.')
+    if not todo:
+        print('Nothing to convert to. Calibrate another slicer first, or pick one with --to.')
+    return 1 if failed or not made or not sliced else 0
 
 
 def cmd_slice(a):
     sid = a.slicer or Project(a.project).slicer_id
-    print(_slice_table([(sid, a.project, sid)]))
+    table, ok = _slice_table([(sid, a.project, sid)])
+    print(table)
+    return 0 if ok else 1
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='profile-port', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--version', action='version', version=f'profile-port {__version__}')
     sp = ap.add_subparsers(dest='cmd', required=True)
+
+    h = sp.add_parser('home', help='show or set your home slicer')
+    h.add_argument('slicer', nargs='?', help='slicer id, such as orca (see `profile-port slicers`)')
+    h.set_defaults(f=cmd_home)
 
     sp.add_parser('slicers', help='list Orca-family slicers on this computer').set_defaults(f=cmd_slicers)
 
@@ -139,15 +224,16 @@ def main(argv=None):
 
     v = sp.add_parser('convert', help='rebuild a project for another slicer on its stock presets')
     v.add_argument('source')
-    v.add_argument('--to', required=True, help='target slicer id (see `profile-port slicers`)')
+    v.add_argument('--to', action='append', metavar='ID',
+                   help='convert to this slicer only (repeatable; default: every other slicer with a calibration)')
     v.add_argument('--template', help='use this target project as the template instead of a calibration')
     v.add_argument('--filament', action='append', help='stock filament preset for the next slot (repeatable)')
     v.add_argument('-o', '--out', help='output file (default: "<source> <slicer>.3mf")')
-    v.add_argument('--slice', action='store_true', help='slice source and result and compare')
+    v.add_argument('--slice', action=argparse.BooleanOptionalAction, help='slice source and result and compare')
     v.add_argument('--force', action='store_true', help='replace the output file if it exists')
     v.add_argument('--dry-run', action='store_true', help='show what would change without writing anything')
-    v.add_argument('--reset-template', action='store_true', help='reset template values that differ from stock unmarked')
-    v.add_argument('--allow-nozzle-change', action='store_true', help='convert even if the template nozzle differs')
+    v.add_argument('--reset-template', action=argparse.BooleanOptionalAction, help='reset template values that differ from stock unmarked')
+    v.add_argument('--allow-nozzle-change', action=argparse.BooleanOptionalAction, help='convert even if the template nozzle differs')
     v.set_defaults(f=cmd_convert)
 
     s = sp.add_parser('slice', help="slice every plate with the slicer's own CLI")
@@ -156,8 +242,8 @@ def main(argv=None):
     s.set_defaults(f=cmd_slice)
 
     a = ap.parse_args(argv)
-    a.f(a)
+    return a.f(a) or 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

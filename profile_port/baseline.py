@@ -7,9 +7,9 @@ A baseline comes from, in order of preference:
   2. the slicer's installed system presets, resolved through 'inherits' and 'include'.
   3. the slicer's own record in the project (different_settings_to_system): names only, no default values.
 """
-import os, json, re, shutil, datetime
+import os, json, re, shutil, datetime, functools, glob
 from . import slicers, presets as P
-from .project import Project, same, load_json, write_atomic, same_file, slot_values
+from .project import BadProject, Project, same, load_json, write_atomic, same_file, slot_values
 
 # Per-slot bookkeeping, not settings: a slot's colour, its own number, and how many drying values Bambu stores for
 # each slot. A default project's second slot differs in these from the first without anything having been changed.
@@ -20,6 +20,7 @@ SLOT_IDENTITY = {'filament_colour', 'filament_multi_colour', 'filament_self_inde
 PROJECT_DATA = {'wipe_tower_x', 'wipe_tower_y', 'flush_volumes_matrix', 'flush_volumes_vector'}
 
 DATA = os.environ.get('PROFILE_PORT_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
+DEFAULTS = os.path.join(slicers.ROOT, 'defaults')          # the ready-made ones that come with the tool
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
                           r'gcode_flavor|host_|print_host|thumbnails|use_relative_e|z_offset|retract|wipe$|z_hop|'
                           r'deretraction|retraction|single_extruder|manual_filament|purge_in_prime|cooling_tube|'
@@ -37,8 +38,8 @@ def _cal_dir(sid):
     return os.path.join(DATA, 'calibration', sid)
 
 
-def calibrations(sid):
-    """Registered calibrations for a slicer whose file is still there."""
+def _own(sid):
+    """Calibrations you registered for a slicer, as stored in its index, whose file is still there."""
     p = os.path.join(_cal_dir(sid), 'index.json')
     if not os.path.isfile(p):
         return []
@@ -47,6 +48,37 @@ def calibrations(sid):
     except ValueError as e:
         raise SystemExit(f'{p} is damaged ({e}). Delete it and run `profile-port calibrate` again.')
     return [e for e in idx if os.path.isfile(os.path.join(_cal_dir(sid), e.get('file', '')))]
+
+
+@functools.lru_cache(maxsize=None)
+def _describe(path, mtime):
+    """(slicer id, index entry) of a default project; mtime only keeps the cache honest."""
+    pr = Project(path)
+    s = pr.settings
+    return pr.slicer_id, {'printer': s.get('printer_settings_id'), 'process': s.get('print_settings_id'),
+                          'filaments': pr.filaments, 'nozzle': nozzle_of(s), 'layer_height': str(s.get('layer_height')),
+                          'file': os.path.basename(path)}
+
+
+def calibrations(sid):
+    """Usable calibrations for a slicer, each with its 'path': your own, or the included ones if you have none."""
+    out = []
+    for e in _own(sid):
+        p = os.path.join(_cal_dir(sid), e['file'])
+        if 'nozzle' not in e:                               # entries from before nozzle was recorded
+            d = _describe(p, os.path.getmtime(p))[1]
+            e = dict(e, nozzle=d['nozzle'], layer_height=d['layer_height'])
+        out.append(dict(e, path=p))
+    if out:
+        return out
+    for p in sorted(glob.glob(os.path.join(glob.escape(DEFAULTS), '*.3mf'))):
+        try:
+            owner, e = _describe(p, os.path.getmtime(p))
+        except BadProject:
+            continue
+        if owner == sid:
+            out.append(dict(e, path=p, added='included'))
+    return out
 
 
 def calibrate(path, sid=None):
@@ -69,7 +101,7 @@ def calibrate(path, sid=None):
     if not same_file(path, dest):                      # calibrating the stored copy again: nothing to copy
         shutil.copyfile(path, dest)
     entry['file'] = fname
-    idx = [e for e in calibrations(sid) if e['file'] != fname] + [entry]
+    idx = [e for e in _own(sid) if e['file'] != fname] + [entry]
     write_atomic(os.path.join(d, 'index.json'), json.dumps(idx, indent=2, ensure_ascii=False).encode('utf-8'))
     entry['has_objects'] = bool(re.search(r'<item ', pr.text('3D/3dmodel.model')))
     return sid, entry, dirty
@@ -88,9 +120,6 @@ def calibration_project(sid, printer=None, process=None, filament=None, nozzle=N
     """Best calibration Project for a slicer: same nozzle size first, then same printer, layer height, process."""
     best, score = None, -1
     for e in calibrations(sid):
-        if 'nozzle' not in e:                               # entries from before nozzle was recorded
-            s = Project(os.path.join(_cal_dir(sid), e['file'])).settings
-            e['nozzle'], e['layer_height'] = nozzle_of(s), str(s.get('layer_height'))
         sc = ((nozzle is not None and e['nozzle'] == nozzle) * 16 + (e['printer'] == printer) * 8
               + (layer_height is not None and e.get('layer_height') == str(layer_height)) * 4
               + (e['process'] == process) * 2 + (filament in e['filaments']) * 1)
@@ -98,7 +127,7 @@ def calibration_project(sid, printer=None, process=None, filament=None, nozzle=N
             best, score = e, sc
     if not best:
         return None, None
-    return Project(os.path.join(_cal_dir(sid), best['file'])), best
+    return Project(best['path']), best
 
 
 # ---------- what did a project change ----------

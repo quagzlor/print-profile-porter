@@ -13,3 +13,4 @@ local/
 # your calibrations and local slicer paths
 calibration/
 slicers.json
+settings.json

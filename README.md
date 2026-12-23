@@ -1,6 +1,6 @@
 # print-profile-porter
 
-Take a print you've set up in one slicer, and get a clean project for another one.
+Take a print you've set up in one slicer, and get clean projects for the others.
 
 * It won't overwrite your original. If the converted file already exists, it won't replace that either, unless you use
   `--force`.
@@ -13,9 +13,11 @@ I tune my prints in OrcaSlicer, but the sites all want something different. Make
 Nexprint wants an Elegoo Slicer one, and both reject anything with custom presets. Redoing every plate by hand each
 time gets old fast, so I made this.
 
-You give it your project, and it rebuilds it on the other slicer's **stock** printer and filament presets. Your model,
-plates, parts, modifiers and per-object settings all stay. The process settings you changed come along too, and
-everything else is left on stock.
+It doesn't have to be Orca though. You pick your 'home' slicer, the one you like to work in, and it converts from that to
+the others.
+
+Each version uses the other slicer's **stock** printer and filament presets. Your model, plates, parts, modifiers and
+per-object settings all stay. The process settings you changed come along too, and everything else is left on stock.
 
 It should work with OrcaSlicer, Bambu Studio, Elegoo Slicer, QIDI Studio, Creality Print, Snapmaker Orca, Anycubic
 Slicer Next, and any other Orca-family fork that keeps its profiles in `%APPDATA%\<Slicer>\system`. I've mainly used it
@@ -23,6 +25,7 @@ to go from Orca to Bambu Studio and Elegoo Slicer, on Windows.
 
 Note: I haven't tested this too extensively, so check the result in the slicer before you print or publish it. If you
 run into any issues, please report them under the [Issues tab](https://github.com/quagzlor/print-profile-porter/issues).
+See [What I've tested](#what-ive-tested) for the details.
 
 You'll need Python 3.9 or newer. That's it, there's nothing else to install.
 
@@ -30,10 +33,18 @@ You'll need Python 3.9 or newer. That's it, there's nothing else to install.
 
 Download this folder, open a terminal in it, and run everything from there.
 
-### Step 1: See which slicers you have
+### Step 1: Pick your home slicer
+
+See which slicers it can find:
 
 ```
 python -m profile_port slicers
+```
+
+Then pick yours, using the short name from that list:
+
+```
+python -m profile_port home orca
 ```
 
 If it can't find one of yours, make a `slicers.json` in this folder and tell it where to look:
@@ -43,52 +54,67 @@ If it can't find one of yours, make a `slicers.json` in this folder and tell it 
  "myfork": {"data_folder": "MyFork", "exe": "C:\\Apps\\MyFork\\myfork.exe", "names": ["MyFork"]}}
 ```
 
-### Step 2: Calibrate
+### Step 2: Check the calibrations
 
-The tool needs to know what "stock" looks like in each slicer, so you give it a default project from each one. You only
-need to do this once.
+The tool needs to know what "stock" looks like in each slicer, so it uses a default project from each one. I've included
+these, and they work straight away:
 
-I've put some in `defaults\` for the Bambu Lab P2S (Bambu Studio 2.9.2) and the Elegoo Centauri Carbon 2 (Elegoo Slicer
-1.5.3), with 0.2mm and 0.4mm nozzles:
+| Slicer | Printer | Nozzles | Filament |
+|---|---|---|---|
+| Bambu Studio 2.9.2 | Bambu Lab P2S | 0.2mm, 0.4mm | any stock one |
+| Elegoo Slicer 1.5.3 | Elegoo Centauri Carbon 2 | 0.2mm, 0.4mm | any stock one |
+| OrcaSlicer 2.5 | Qidi Q2 | 0.2mm, 0.4mm | Generic PLA only |
 
-```
-python -m profile_port calibrate "defaults\Default Bambu 0.4mm.3mf"
-python -m profile_port calibrate "defaults\Default Elegoo 0.4mm.3mf"
-python -m profile_port calibrations
-```
-
-Using something else? Make your own:
+If those are fine for you, go to Step 3. Otherwise, make your own:
 
 1. Start a new project in that slicer.
 2. Pick the stock printer, nozzle, process and filament you want to publish with.
 3. Add any object. A cube is fine.
-4. Don't change anything else! Save it, then run `calibrate` on that file.
+4. Don't change anything else! Save it, then run this on the file:
 
-Note: You need one per printer and nozzle size. A 0.2mm project needs a 0.2mm calibration.
+```
+python -m profile_port calibrate "My default.3mf"
+```
+
+Note: You need one per printer and nozzle size. Once you've added your own for a slicer, it stops using my ones for that
+slicer.
+
+Note 2: OrcaSlicer packs its presets in a way the tool can't read, so it can only use the filaments in the default
+project. If you're converting to Orca, add one of each type you need (PLA, PETG etc) before you save it.
+
+If you'd like another slicer or printer included, ask in the [Issues
+tab](https://github.com/quagzlor/print-profile-porter/issues).
 
 ### Step 3: Convert
 
 I recommend doing a dry run first. It shows you what would happen, without writing anything.
 
 ```
-python -m profile_port convert "My print.3mf" --to bambu --dry-run
+python -m profile_port convert "My print.3mf" --dry-run
 ```
 
-If that looks good, do it for real. `--slice` also slices both versions, so you can compare the time and filament:
+If that looks good, do it for real. You'll get one file for each of the other slicers. It'll tell you if it skipped any,
+and why.
 
 ```
-python -m profile_port convert "My print.3mf" --to bambu --slice
+python -m profile_port convert "My print.3mf"
+```
+
+Add `--slice` to slice them all as well, so you can compare the time and filament. If you only want one slicer, use `--to`:
+
+```
+python -m profile_port convert "My print.3mf" --slice
 python -m profile_port convert "My print.3mf" --to elegoo -o "My print E.3mf"
 ```
 
 ### Step 4: Open it and save it
 
-Open the result in its slicer, have a look through the plates, and save it. You shouldn't get any "custom preset" or
+Open each result in its slicer, have a look through the plates, and save it. You shouldn't get any "custom preset" or
 "third-party" warnings. Saving also updates the thumbnails, since the tool just keeps the old ones.
 
 ## What you'll see
 
-Here's one of mine, going from Orca to Bambu Studio:
+Here's one of mine, going from Orca to just Bambu Studio:
 
 ```
 > python -m profile_port convert "My print.3mf" --to bambu -o "My print B.3mf" --slice
@@ -127,15 +153,34 @@ settings I changed. The filaments and printer should be at 0, that's what the si
 * **Things the other slicer can't do.** For example, Orca can add brim ears automatically, but in Bambu Studio you have
   to paint them on by hand. You'll get a warning for these.
 
+## What I've tested
+
+This was all on Windows 11, with OrcaSlicer 2.5.4, Bambu Studio 2.9.2 and Elegoo Slicer 1.5.3.
+
+| From | To | What I tried |
+|---|---|---|
+| Orca (Qidi Q2) | Bambu Studio (P2S) and Elegoo Slicer (Centauri Carbon 2) | A few of my own prints with a 0.4mm nozzle, from one filament up to a multi-plate one with 6. I sliced them, and opened some in the slicers |
+| Bambu Studio | Orca | One print and a cube, sliced only |
+| Bambu Studio | Elegoo Slicer | One print and a cube, sliced only |
+| Elegoo Slicer | Bambu Studio | Just a cube, sliced only |
+
+Some things to keep in mind:
+
+* The 0.2mm nozzle has only been tried with a cube.
+* I haven't tried QIDI Studio, Creality Print, Snapmaker Orca, Anycubic Slicer Next, or any printers besides the ones above.
+* I haven't tried it on Mac or Linux.
+* Prime tower sizes are an estimate, so check those if you're using more than one filament.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `home ID` | sets your home slicer (leave out the ID to see what it is) |
 | `slicers` | lists the slicers it found on your computer |
 | `calibrate FILE` | saves a default project as "stock" for its slicer |
-| `calibrations` | lists the ones you've saved |
+| `calibrations` | lists the ones it's using |
 | `report FILE...` | shows what you changed from the defaults (`--out R.md` saves it to a file) |
-| `convert FILE --to ID` | rebuilds a project for another slicer |
+| `convert FILE` | rebuilds a project for your other slicers |
 | `slice FILE` | slices every plate, and gives you the time and grams |
 
 Put `python -m profile_port` in front of these. If you'd rather just type `profile-port`, run `pip install -e .` in this
@@ -145,14 +190,41 @@ Options for `convert`:
 
 | Option | What it does |
 |---|---|
+| `--to ID` | converts to just this slicer (you can repeat it). You need this if the file isn't from your home slicer |
 | `--dry-run` | shows what would change, without writing anything |
 | `-o OUT.3mf` | where to save it (default is `<source> <slicer>.3mf`, next to the original) |
-| `--slice` | slices both versions and compares them |
+| `--slice` | slices every version and compares them |
 | `--filament NAME` | lets you pick the stock filament yourself (repeat it for each slot) |
 | `--template T.3mf` | uses this project as the base instead of a calibration |
 | `--reset-template` | puts back any values in the template that aren't stock |
 | `--allow-nozzle-change` | converts even if the nozzle sizes don't match |
 | `--force` | replaces the output file if it's already there |
+
+Note: `-o`, `--filament` and `--template` only work with one slicer at a time.
+
+## Default settings
+
+If you keep typing the same options, put them in a `settings.json` in this folder. `home` saves to the same file. Leave
+out anything you don't need:
+
+```json
+{
+  "home": "orca",
+  "to": ["bambu", "elegoo"],
+  "slice": true,
+  "out_dir": "D:\\Prints\\Converted"
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `home` | your home slicer |
+| `to` | which slicers to convert to (default is all the ones it can) |
+| `slice` | `true` always slices and compares |
+| `out_dir` | the folder to save to (default is next to the original) |
+| `reset_template`, `allow_nozzle_change` | the same as the options above |
+
+Anything you type wins over this file, so `--no-slice` skips slicing just this once.
 
 ## How it decides things
 
@@ -174,13 +246,14 @@ Everything stays in this folder, so you can copy it to another computer and it a
 |---|---|
 | `profile_port\cli.py` | the commands |
 | `profile_port\project.py` | reads and writes 3mf files |
+| `profile_port\settings.py` | reads `settings.json` |
 | `profile_port\slicers.py` | finds your slicers, and works out which one made a file |
 | `profile_port\presets.py` | reads the stock presets |
 | `profile_port\baseline.py` | calibrations, and the `report` command |
 | `profile_port\convert.py` | the actual converting |
 | `profile_port\model.py` | plates, prime towers and per-object settings |
 | `profile_port\slicecli.py` | runs the slicers and reads the results |
-| `defaults\` | default projects you can calibrate with |
+| `defaults\` | the default projects I've included |
 | `calibration\` | your saved calibrations (git ignores these). Set `PROFILE_PORT_DATA` to keep them in another folder |
 | `local\` | a spot for your own projects and reports (git ignores this too) |
 | `tests\` | the tests |

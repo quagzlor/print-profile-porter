@@ -69,6 +69,32 @@ def _quals(name, ftype):
             and not re.fullmatch(r'[\d.]+', w)}
 
 
+def _own_filaments(tpl, sl, want, names):
+    """Filaments for a slicer whose presets can't be read (OrcaSlicer packs them): [(name, values)] per slot, taken
+    from the calibration's own slots. want = [(filament type, source preset name)], names = --filament choices."""
+    types = [(tpl.slot('filament_type', j) or [''])[0].upper() for j in range(tpl.n)]
+    keys = tpl.per_filament_keys()
+    out = []
+    for i, (ftype, src_name) in enumerate(want):
+        if names:
+            name = names[i] if len(names) > i else names[-1]
+            fits = [j for j in range(tpl.n) if tpl.filaments[j] == name]
+            problem = f'"{name}" is not in the {sl.label} calibration'
+        else:
+            quals = _quals(src_name, ftype)
+            fits = sorted((j for j in range(tpl.n) if types[j] == ftype.upper()),
+                          key=lambda j: len(quals ^ _quals(tpl.filaments[j], ftype)))
+            problem = f'The {sl.label} calibration has no {ftype} filament'
+        if not fits:
+            raise SystemExit(f'{problem}, and {sl.label}\'s own presets can\'t be read. It has: '
+                             f'{", ".join(tpl.filaments)}. Save a default project there with that filament added, then '
+                             f'calibrate it.')
+        values = {k: tpl.slot(k, fits[0]) for k in keys}
+        values['filament_id'] = (tpl.slot('filament_ids', fits[0]) or [''])[0]
+        out.append((tpl.filaments[fits[0]], values))
+    return out
+
+
 def _num(v, default=0.0):
     """First value of a preset field as a float ('220', ['220'], ['nil'] or missing all work)."""
     v = v[0] if isinstance(v, list) and v else v
@@ -183,7 +209,12 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     # ---- 1. filaments: one stock preset per source slot ----
     n = src.n
     chosen = []
-    for i in range(n):
+    packed = not ps.idx['filament']
+    if packed:
+        own = _own_filaments(tpl, sl, [((src.slot('filament_type', i) or [''])[0], src.filaments[i]) for i in range(n)],
+                             filaments)
+        chosen = [name for name, _ in own]
+    for i in range(0 if packed else n):
         if filaments:
             chosen.append(filaments[i] if len(filaments) > i else filaments[-1])
             continue
@@ -195,9 +226,9 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
             raise SystemExit(f'No stock {ftype} filament for {printer} in {sl.label}; pass --filament.')
         chosen.append(pick)
     for c in chosen:
-        if not ps.has('filament', c):
+        if not packed and not ps.has('filament', c):
             raise SystemExit(f'"{c}" is not a stock filament preset in {sl.label}.')
-    resolved = [ps.resolve('filament', c) for c in chosen]
+    resolved = [v for _, v in own] if packed else [ps.resolve('filament', c) for c in chosen]
     fil_keys = set().union(*[set(r) for r in resolved]) - P.META
     tn = tpl.n or 1
     per = tpl.per_filament_keys(fil_keys)
@@ -269,6 +300,10 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
                 log.notes.append(f'Process: {T.get("print_settings_id")} -> {pp}, to keep the source\'s '
                                  f'{show(src_lh)} mm layer height.')
                 T['print_settings_id'] = pp
+            elif not ps.idx['process']:
+                log.notes.append(f'{sl.label}\'s presets can\'t be read, so this keeps the calibration\'s '
+                                 f'{show(t_lh)} mm layer height (yours is {show(src_lh)}). To keep yours, calibrate a '
+                                 f'default project with that layer height.')
             else:
                 log.notes.append(f'No stock {target} process for {printer} has the source\'s {show(src_lh)} mm layer '
                                  f'height; keeping {T.get("print_settings_id")} ({show(t_lh)} mm).')
@@ -348,7 +383,8 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     if proc_sys:
         dst.append(';'.join(sorted(off_default(proc_sys, rec_t['process'], {k for k, _, _ in log.carried}))))
     else:
-        dst.append(';'.join(sorted(k for k, _, _ in log.carried)))
+        dst.append(';'.join(sorted({k for k, _, _ in log.carried if not same(T[k], tpl.settings.get(k), k)}
+                                   | {k for k in rec_t['process'] if k in T})))
     dst += [''] * n
     if mach_sys:
         dst.append(';'.join(sorted(off_default(mach_sys, rec_t['machine']) - fil_keys)))
@@ -377,7 +413,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         T['wipe_tower_x'], T['wipe_tower_y'] = xs, ys
         log.notes += tnotes
     out.settings = T
-    out.set_text('3D/3dmodel.model', M.set_application(main, tpl.application()))
+    out.set_text('3D/3dmodel.model', M.set_application(main, tpl.text('3D/3dmodel.model')))
     ms = out.text('Metadata/model_settings.config')
     ms, fixed = M.normalize_part_matrices(out.text('3D/3dmodel.model'), ms)
     if fixed:

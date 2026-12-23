@@ -351,5 +351,13 @@ def _first(v, default):
         return default
 
 
-def set_application(model_xml, app):
-    return re.sub(r'(<metadata name="Application">)[^<]*(</metadata>)', lambda m: m.group(1) + app + m.group(2), model_xml, count=1)
+def set_application(model_xml, template_xml):
+    """Stamp a model as written by the slicer that wrote template_xml: its Application line, and the OrcaSlicer
+    version line if it has one. OrcaSlicer's command line refuses a file of its own without that line."""
+    app = re.search(r'<metadata name="Application">[^<]*</metadata>', template_xml)
+    if not app:
+        return model_xml
+    orca = re.search(r'<metadata name="OrcaSlicer">[^<]*</metadata>', template_xml)
+    stamp = app.group(0) + ('\n ' + orca.group(0) if orca else '')
+    model_xml = re.sub(r'\s*<metadata name="OrcaSlicer">[^<]*</metadata>', '', model_xml)
+    return re.sub(r'<metadata name="Application">[^<]*</metadata>', lambda m: stamp, model_xml, count=1)

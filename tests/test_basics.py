@@ -253,8 +253,8 @@ class Calibration(Tmp):
         self.assertTrue(os.path.isfile(src))
 
 
-class RecordOfChanges(Tmp):
-    """different_settings_to_system: a slicer puts back the stock value of any changed setting missing from it."""
+class FakeSlicers(Tmp):
+    """A made-up Bambu Studio install with one printer, process and filament, and projects to convert."""
 
     BED = ['0x0', '256x0', '256x256', '0x256']
 
@@ -269,7 +269,8 @@ class RecordOfChanges(Tmp):
             with open(os.path.join(sysdir, t, preset['name'] + '.json'), 'w') as f:
                 json.dump(dict(preset, instantiation='true'), f)
         for obj, name, value in ((S, 'APPDATA', self.p('AppData')), (S, 'LOCAL_CONFIG', self.p('none.json')),
-                                 (S, 'PROGRAM_DIRS', []), (B, 'DATA', self.p('store'))):
+                                 (S, 'PROGRAM_DIRS', []), (B, 'DATA', self.p('store')),
+                                 (B, 'DEFAULTS', self.p('defaults'))):
             patch = mock.patch.object(obj, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -290,6 +291,10 @@ class RecordOfChanges(Tmp):
     def convert(self, src, tpl):
         out = C.convert(src, 'bambu', self.p('out.3mf'), template=tpl)[0]
         return PJ.Project(out)
+
+
+class RecordOfChanges(FakeSlicers):
+    """different_settings_to_system: a slicer puts back the stock value of any changed setting missing from it."""
 
     def test_carried_settings_the_stock_preset_leaves_out_are_recorded(self):
         src = self.project('src.3mf', 'OrcaSlicer', ('brim_type', 'support_critical_regions_only', 'wall_loops'),

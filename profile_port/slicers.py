@@ -52,6 +52,16 @@ def _find_exe(prog_folder, exe):
     return None
 
 
+def _guess_exe(folder):
+    """The program of a fork that isn't in KNOWN: 'My Fork\\my-fork.exe' in a folder named like its settings."""
+    plain = lambda s: re.sub(r'[^a-z0-9]+', '', s.lower())
+    for base in filter(None, PROGRAM_DIRS):
+        for p in glob.glob(os.path.join(glob.escape(os.path.join(base, folder)), '*.exe')):
+            if plain(os.path.basename(p)[:-4]) == plain(folder):
+                return p
+    return None
+
+
 def discover():
     """{id: Slicer} for every Orca-family slicer with a settings folder on this computer."""
     found = {}
@@ -75,7 +85,7 @@ def discover():
         if glob.glob(os.path.join(d, 'system', '*', 'machine', '*.json')):
             name = os.path.basename(d)
             sid = re.sub(r'[^a-z0-9]+', '', name.lower())
-            found[sid] = Slicer(sid, name, d, None, [name])
+            found[sid] = Slicer(sid, name, d, _guess_exe(name), [name])
     return found
 
 
