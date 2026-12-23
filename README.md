@@ -2,6 +2,13 @@
 
 Take a print you've set up in one slicer, and get a clean project for another one.
 
+* It won't overwrite your original. If the converted file already exists, it won't replace that either, unless you use
+  `--force`.
+* Nothing goes online. Everything happens on your computer.
+* Dodgy 3mf files get refused. A 3mf is really just a zip, so it checks for things like zip bombs, and never unpacks
+  them to disk.
+* Slicing uses a copy of your project, in a temporary folder.
+
 I tune my prints in OrcaSlicer, but the sites all want something different. MakerWorld wants a Bambu Studio project,
 Nexprint wants an Elegoo Slicer one, and both reject anything with custom presets. Redoing every plate by hand each
 time gets old fast, so I made this.
@@ -24,6 +31,13 @@ Download this folder, open a terminal in it, and run everything from there.
 
 ```
 python -m profile_port slicers
+```
+
+If it can't find one of yours, make a `slicers.json` in this folder and tell it where to look:
+
+```json
+{"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"},
+ "myfork": {"data_folder": "MyFork", "exe": "C:\\Apps\\MyFork\\myfork.exe", "names": ["MyFork"]}}
 ```
 
 ### Step 2: Calibrate
@@ -149,54 +163,24 @@ Options for `convert`:
 
 At the end it lists what came along and what didn't, and why.
 
-## Is it safe?
-
-* **It won't overwrite your original.** It also won't replace an existing file unless you use `--force`.
-* **Nothing goes online.** Everything happens on your computer.
-* **Dodgy 3mf files get refused.** A 3mf is really just a zip, so it checks for things like zip bombs and files trying to
-  end up outside the folder. It never unpacks them to disk.
-* **Slicing uses a copy** of your project, in a temporary folder.
-
-## Where things are
+## Code layout
 
 Everything stays in this folder, so you can copy it to another computer and it all comes along.
 
-| Path | What's in it |
+| Path | What it does |
 |---|---|
-| `profile_port\` | the program |
+| `profile_port\cli.py` | the commands |
+| `profile_port\project.py` | reads and writes 3mf files |
+| `profile_port\slicers.py` | finds your slicers, and works out which one made a file |
+| `profile_port\presets.py` | reads the stock presets |
+| `profile_port\baseline.py` | calibrations, and the `report` command |
+| `profile_port\convert.py` | the actual converting |
+| `profile_port\model.py` | plates, prime towers and per-object settings |
+| `profile_port\slicecli.py` | runs the slicers and reads the results |
 | `defaults\` | default projects you can calibrate with |
-| `calibration\` | your saved calibrations (git ignores these) |
+| `calibration\` | your saved calibrations (git ignores these). Set `PROFILE_PORT_DATA` to keep them in another folder |
 | `local\` | a spot for your own projects and reports (git ignores this too) |
-| `slicers.json` | optional, see below |
 | `tests\` | the tests |
-
-If it can't find one of your slicers, tell it where to look in `slicers.json`:
-
-```json
-{"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"},
- "myfork": {"data_folder": "MyFork", "exe": "C:\\Apps\\MyFork\\myfork.exe", "names": ["MyFork"]}}
-```
-
-If you want your calibrations somewhere else, set the `PROFILE_PORT_DATA` environment variable to that folder.
-
-## If you want to poke at the code
-
-| File | What it does |
-|---|---|
-| `cli.py` | the commands |
-| `project.py` | reads and writes 3mf files |
-| `slicers.py` | finds your slicers, and works out which one made a file |
-| `presets.py` | reads the stock presets |
-| `baseline.py` | calibrations, and the `report` command |
-| `convert.py` | the actual converting |
-| `model.py` | plates, prime towers and per-object settings |
-| `slicecli.py` | runs the slicers and reads the results |
-
-To run the tests (you don't need a slicer installed for these):
-
-```
-python -m unittest discover -s tests
-```
 
 The stuff I still want to add is in [ROADMAP.md](ROADMAP.md).
 
