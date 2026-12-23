@@ -190,12 +190,12 @@ def _bed(settings):
     return (min(xs), min(ys), max(xs), max(ys)), ex
 
 
-# A prime tower's real size is only known after slicing. These come from towers measured in Bambu Studio and Elegoo
-# Slicer G-code: the brim starts up to 7 mm before the set position, and the tower's area grows with the number of
-# filament changes per layer (about 26 mm square for two filaments, 45 mm for four). Materials that need more purging
+# A prime tower's real size is only known after slicing. These come from towers measured in Orca, Bambu Studio and
+# Elegoo Slicer G-code: the brim starts up to 7 mm before the set position, and the tower's area grows with the number of
+# filament changes per layer (about 27 mm square for two filaments, 47 mm for four). Materials that need more purging
 # make it deeper: 56 mm for PETG with PETG-CF. So towers get TOWER_ROOM in depth where the plate has it.
 TOWER_LEAD = 7.0
-TOWER_SIDE = 26.0
+TOWER_SIDE = 27.0
 TOWER_ROOM = 60.0
 
 
@@ -204,7 +204,7 @@ def tower_reach(settings, filaments=2):
     w = _first(settings.get('prime_tower_width'), 35)
     brim = _first(settings.get('prime_tower_brim_width'), 3)
     side = TOWER_SIDE * math.sqrt(max(filaments - 1, 1))
-    return max(TOWER_LEAD, brim), max(w + 3, side) + brim, side + brim
+    return max(TOWER_LEAD, brim), max(w + 6, side) + brim, side + brim
 
 
 def _filaments(multi, plate):
@@ -329,6 +329,64 @@ def place_wipe_towers(settings, src_settings, info, n_plates, multi=None):
                              f'that the tower stays on the bed and clear of the models.')
         xs.append(_fmt(round(x, 3))); ys.append(_fmt(round(y, 3)))
     return xs, ys, notes
+
+
+def settle_towers(files, settings, boxes, refused=None, filaments=2):
+    """Move prime towers that hit a model or leave the bed, now that their real size is known.
+    boxes: {plate: (left, front, right, back) the tower printed, in G-code coordinates}. refused: a plate the slicer
+    wouldn't slice because something is in the tower's way (often supports), so its size is estimated and it gets a
+    roomier spot. Returns (settings to change, notes, plates changed)."""
+    bed, ex = _bed(settings)
+    bw, bh = bed[2] - bed[0], bed[3] - bed[1]
+    ex = ex and (ex[0] - bed[0], ex[1] - bed[1], ex[2] - bed[0], ex[3] - bed[1])
+    xs, ys = list(_list(settings.get('wipe_tower_x'))), list(_list(settings.get('wipe_tower_y')))
+    plate_list = plates(files.get('Metadata/model_settings.config', b'').decode('utf-8', 'replace'))
+    cols = max(1, math.ceil(math.sqrt(max([i for i, _ in plate_list] or [1]))))
+    shapes, notes, moved = None, [], set()
+    for idx, oids in plate_list:
+        if not (boxes.get(idx) or idx == refused) or len(xs) < idx or len(ys) < idx:
+            continue
+        x, y = float(xs[idx - 1]), float(ys[idx - 1])
+        if idx == refused:
+            left = front = tower_reach(settings, filaments)[0]
+            right, back = tower_reach(settings, filaments)[1:]
+            b = (x - left + bed[0], y - front + bed[1], x + right + bed[0], y + back + bed[1])
+        else:
+            b = boxes[idx]
+        left, front, right, back = x - (b[0] - bed[0]), y - (b[1] - bed[1]), b[2] - bed[0] - x, b[3] - bed[1] - y
+        if not (-5 < left < 30 and -5 < front < 30 and right > 0 and back > 0):
+            continue                                     # doesn't start near where it was set: not a reading to trust
+        shapes = shapes or item_shapes(files)
+        ox, oy = (idx - 1) % cols * bw * 1.2 + bed[0], -((idx - 1) // cols) * bh * 1.2 + bed[1]     # as relayout_plates
+        hulls = [[(px - ox, py - oy) for px, py in shapes[o][1]] for o in oids if o in shapes]
+
+        def clear(cx, cy, gap):
+            r = (cx - left, cy - front, cx + right, cy + back)
+            if r[0] < -0.05 or r[1] < -0.05 or r[2] > bw + 0.05 or r[3] > bh + 0.05:
+                return False
+            r = (r[0] - gap, r[1] - gap, r[2] + gap, r[3] + gap)
+            if ex and r[0] < ex[2] and r[2] > ex[0] and r[1] < ex[3] and r[3] > ex[1]:
+                return False
+            return not any(_hits(r, h) for h in hulls)
+        if idx != refused and clear(x, y, 0):
+            continue
+        near = 5 if idx == refused else 0                # no use trying the same spot again
+        for gap in (10, 6) if idx == refused else (3, 1):
+            spots = [(cx, cy) for cx in range(math.ceil(left), int(bw - right) + 1, 2)
+                     for cy in range(math.ceil(front), int(bh - back) + 1, 2)
+                     if clear(cx, cy, gap) and math.hypot(cx - x, cy - y) >= near]
+            if spots:
+                nx, ny = min(spots, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+                xs[idx - 1], ys[idx - 1] = str(nx), str(ny)
+                moved.add(idx)
+                why = 'something was in the way of the prime tower' if idx == refused else \
+                    'the sliced prime tower hit a model or the edge of the bed'
+                notes.append(f'plate {idx}: {why}, so I moved it to ({nx}, {ny}).')
+                break
+        else:
+            notes.append(f'WARNING: plate {idx}: the prime tower (about {b[2] - b[0]:.0f} x {b[3] - b[1]:.0f} mm) hits a model or '
+                         f'the edge of the bed, and there\'s no room for it anywhere else. Rearrange this plate in the slicer.')
+    return ({'wipe_tower_x': xs, 'wipe_tower_y': ys} if moved else {}), notes, moved
 
 
 def plate_extruders(settings_xml):

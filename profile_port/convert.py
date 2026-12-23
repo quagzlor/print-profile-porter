@@ -505,3 +505,19 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     if out_path:
         out.save(out_path)
     return out_path, log, chosen, out
+
+
+def check_towers(path, stats, refused=None):
+    """After slicing a converted project: move any prime tower that turned out to hit something, in the file itself.
+    stats is what slicecli.slice_all gave; refused is the plate the slicer wouldn't slice because of a conflict, if any.
+    Returns (plates changed, notes)."""
+    pr = Project(path)
+    used = M.plate_extruders(pr.text('Metadata/model_settings.config')).get(refused, ())
+    new, notes, moved = M.settle_towers(pr.files, pr.settings, {i: s.get('tower') for i, s in stats.items()}, refused,
+                                        max(len(used), 2))
+    if new:
+        pr.settings = dict(pr.settings, **new)
+        tmp = path + '.tmp'
+        pr.save(tmp)
+        os.replace(tmp, path)
+    return moved, notes

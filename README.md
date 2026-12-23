@@ -107,7 +107,11 @@ and why.
 python -m profile_port convert "My print.3mf"
 ```
 
-Add `--slice` to slice them all as well, so you can compare the time and filament. If you only want one slicer, use `--to`:
+Add `--slice` to slice them all as well, so you can compare the time and filament. It also checks the real size of the
+prime towers, and moves any that hit a model or hang off the bed. It slices the file again if it moved one, so big prints
+can take a few minutes.
+
+If you only want one slicer, use `--to`:
 
 ```
 python -m profile_port convert "My print.3mf" --slice
@@ -184,7 +188,8 @@ Some things to keep in mind:
 * Mac and Linux are untested. The automatic tests run on them, but those use made-up slicer folders, not real slicers.
 * On Linux, it can't slice with a Flatpak slicer. Converting should still work. For AppImages, it looks in
   `~/Applications`, `~/.local/bin`, `~/bin` and `/opt`. If yours is somewhere else, put it in `slicers.json`.
-* Prime tower sizes are an estimate, so check those if you're using more than one filament.
+* Prime tower sizes are an estimate, unless you use `--slice`. So if you're using more than one filament, either use that
+  or check the towers yourself.
 
 ## Commands
 
@@ -219,7 +224,7 @@ Options for `convert`:
 | `--to ID` | converts to just this slicer (you can repeat it). You need this if the file isn't from your home slicer |
 | `--dry-run` | shows what would change, without writing anything |
 | `-o OUT.3mf` | where to save it (default is `<source> <slicer>.3mf`, next to the original) |
-| `--slice` | slices every version and compares them |
+| `--slice` | slices every version, compares them, and checks the prime towers |
 | `--filament NAME` | lets you pick the stock filament yourself (repeat it for each slot) |
 | `--template T.3mf` | uses this project as the base instead of a calibration |
 | `--reset-template` | puts back any values in the template that aren't stock |

@@ -26,6 +26,24 @@ def _read_text(path):
         return f.read().strip()
 
 
+def _tower(lines):
+    """(left, front, right, back) of everything the prime tower prints, or None."""
+    on, box, x, y = False, None, None, None
+    for ln in lines:
+        if ln.startswith(';'):
+            m = re.match(r';\s*(?:TYPE|FEATURE):\s*(.*)', ln)
+            if m:
+                on, x, y = 'prime tower' in m.group(1).lower(), None, None       # skipping the rest keeps this quick
+        elif on and ln.startswith(('G0 ', 'G1 ', 'G2 ', 'G3 ')):
+            a = dict(re.findall(r'([XYE])(-?\d*\.?\d+)', ln.split(';')[0]))
+            old, x, y = (x, y), float(a['X']) if 'X' in a else x, float(a['Y']) if 'Y' in a else y
+            if float(a.get('E', 0)) > 0 and ('X' in a or 'Y' in a):
+                for px, py in (old, (x, y)):
+                    if px is not None and py is not None:
+                        box = (min(box[0], px), min(box[1], py), max(box[2], px), max(box[3], py)) if box else (px, py, px, py)
+    return box
+
+
 def stats(gcode):
     lines = _read_text(gcode).splitlines()
     hits = {}
@@ -40,7 +58,8 @@ def stats(gcode):
         t = mt.group(1) if mt else hits['model printing time']
     grams = hits.get('total filament weight [g]') or hits.get('filament used [g]') or '0'
     per = [float(x) for x in re.split(r'[,\s]+', grams.strip()) if x]
-    return {'seconds': _secs(t or ''), 'grams': per, 'max_z': float(hits.get('max_z_height', 0) or 0)}
+    return {'seconds': _secs(t or ''), 'grams': per, 'max_z': float(hits.get('max_z_height', 0) or 0),
+            'tower': _tower(lines)}
 
 
 def plate_count(project):

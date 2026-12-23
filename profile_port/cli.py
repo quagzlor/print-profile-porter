@@ -81,12 +81,40 @@ def cmd_report(a):
         print(text)
 
 
-def _slice_table(projects):
-    """projects: [(label, path, slicer id)] -> (printable comparison table, True if every one sliced fully)."""
-    res, problems = [], []
-    for label, path, sid in projects:
+def _slice(sid, path, converted):
+    """(results per plate, problem or None). In a converted file, a prime tower that hits something is moved, and the
+    file is sliced again. Each plate gets one try per kind of problem, so this always ends."""
+    exe = slicers.get(sid).exe
+    if not converted:
+        return slicecli.slice_all(exe, path)
+    refused_before, moved_before = set(), set()
+    while True:
         try:
-            r, problem = slicecli.slice_all(slicers.get(sid).exe, path)
+            r, problem = slicecli.slice_all(exe, path)
+        except SystemExit as e:                               # not even the first plate
+            r, problem = {}, str(e)
+        refused = None
+        if problem and 'conflict' in problem.lower():         # the slicer stops at the first plate it won't slice
+            refused = next((p for p in range(1, slicecli.plate_count(path) + 1) if p not in r), None)
+        if refused in refused_before:
+            refused = None
+        moved, notes = C.check_towers(path, {p: s for p, s in r.items() if p not in moved_before}, refused)
+        for n in notes:
+            print(f'  - {sid}: {n}')
+        if not moved:
+            return r, problem
+        print(f'  - {sid}: slicing it again to check.')
+        refused_before.add(refused)
+        moved_before |= moved - {refused}
+
+
+def _slice_table(projects):
+    """projects: [(label, path, slicer id)], the source first and then any converted from it -> (printable comparison
+    table, True if every one sliced fully)."""
+    res, problems = [], []
+    for i, (label, path, sid) in enumerate(projects):
+        try:
+            r, problem = _slice(sid, path, converted=i > 0)
         except SystemExit as e:                               # keep the results of the others
             r, problem = {}, str(e)
         res.append((label, r))
