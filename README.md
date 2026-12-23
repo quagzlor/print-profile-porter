@@ -21,6 +21,9 @@ It should work with OrcaSlicer, Bambu Studio, Elegoo Slicer, QIDI Studio, Creali
 Slicer Next, and any other Orca-family fork that keeps its profiles in `%APPDATA%\<Slicer>\system`. I've mainly used it
 to go from Orca to Bambu Studio and Elegoo Slicer, on Windows.
 
+Note: I haven't tested this too extensively, so check the result in the slicer before you print or publish it. If you
+run into any issues, please report them under the [Issues tab](https://github.com/quagzlor/print-profile-porter/issues).
+
 You'll need Python 3.9 or newer. That's it, there's nothing else to install.
 
 ## Quick start
