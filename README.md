@@ -21,15 +21,19 @@ Everything happens inside this folder. Run the commands from here.
    python -m ppp slicers
    ```
 
-2. **Calibrate each slicer you publish for, once.** In that slicer, make a new project, pick the stock printer,
-   nozzle, process and filament you publish with, add any object, change nothing else, and save it (anywhere;
-   `calibration\` is a handy place). Then:
+2. **Calibrate each slicer you publish for, once**, with a default project from that slicer. `defaults\` has ready
+   ones for the Bambu Lab P2S (Bambu Studio 2.9.2) and the Elegoo Centauri Carbon 2 (Elegoo Slicer 1.5.3), each
+   with a 0.2 mm and a 0.4 mm nozzle:
 
    ```
-   python -m ppp calibrate "calibration\Default Bambu.3mf"
-   python -m ppp calibrate "calibration\Default Elegoo.3mf"
+   python -m ppp calibrate "defaults\Default Bambu 0.4mm.3mf"
+   python -m ppp calibrate "defaults\Default Elegoo 0.4mm.3mf"
    python -m ppp calibrations
    ```
+
+   For another printer, nozzle, process or slicer version, save your own: in that slicer, make a new project, pick
+   the stock printer, nozzle, process and filament you publish with, add any object, change nothing else, and save
+   it anywhere. Then run `calibrate` on that file.
 
    Do one per printer and nozzle size: a 0.2 mm nozzle project needs a 0.2 mm calibration.
 
@@ -133,6 +137,7 @@ Everything belongs to this folder; copy the folder and it all comes along.
 |---|---|
 | `ppp\` | the program |
 | `tests\` | tests (`python -m unittest discover -s tests`) |
+| `defaults\` | ready-made default projects to calibrate with |
 | `calibration\<slicer>\` | registered calibrations and their `index.json` (git-ignored: your own files) |
 | `slicers.json` | optional: slicer locations, if they aren't found (git-ignored) |
 | `local\` | a place for your own projects and reports (git-ignored) |
