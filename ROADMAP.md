@@ -2,10 +2,6 @@
 
 Open work, in the order it should be done. Remove an item when it's finished; the git log keeps the history.
 
-## Before going public
-
-1. **Tag a release and make the repo public.** Only with the owner's go-ahead.
-
 ## Later
 
 * **Exact prime tower sizes.** `convert` estimates them from a few towers measured in sliced G-code
