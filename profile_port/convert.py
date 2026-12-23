@@ -69,29 +69,65 @@ def _quals(name, ftype):
             and not re.fullmatch(r'[\d.]+', w)}
 
 
-def _own_filaments(tpl, sl, want, names):
-    """Filaments for a slicer whose presets can't be read (OrcaSlicer packs them): [(name, values)] per slot, taken
-    from the calibration's own slots. want = [(filament type, source preset name)], names = --filament choices."""
+# What depends on the material. For a stock filament whose values can't be read, these come from the source's filament, so
+# a PETG slot never keeps the calibration's PLA temperatures.
+MATERIAL_KEYS = ('nozzle_temperature', 'nozzle_temperature_initial_layer', 'nozzle_temperature_range_low',
+                 'nozzle_temperature_range_high', 'cool_plate_temp', 'cool_plate_temp_initial_layer', 'eng_plate_temp',
+                 'eng_plate_temp_initial_layer', 'hot_plate_temp', 'hot_plate_temp_initial_layer', 'textured_plate_temp',
+                 'textured_plate_temp_initial_layer', 'supertack_plate_temp', 'supertack_plate_temp_initial_layer',
+                 'temperature_vitrification', 'filament_type', 'filament_density', 'filament_soluble',
+                 'filament_is_support', 'filament_max_volumetric_speed', 'filament_flow_ratio', 'fan_min_speed',
+                 'fan_max_speed', 'fan_cooling_layer_time', 'close_fan_the_first_x_layers', 'overhang_fan_speed',
+                 'overhang_fan_threshold', 'slow_down_layer_time', 'slow_down_min_speed')
+
+
+def _is_type(name, ftype):
+    """'Generic TPU 95A @Q2' is TPU; 'Generic PETG-CF' isn't PETG, and support materials aren't what they support."""
+    words = name.split('@', 1)[0].upper().split()
+    return ftype.upper() in words and 'SUPPORT' not in words
+
+
+def _packed_filament(names, tpl, ftype):
+    """The stock filament of this type: made for the calibration's printer, else for any ('@System'); Generic first."""
+    suffix = next((f.split('@', 1)[1] for f in tpl.filaments if '@' in f), None)
+    fits = [n for n in names if _is_type(n, ftype) and '@' in n and n.split('@', 1)[1] in (suffix, 'System')]
+    generic = lambda n: n.lower().startswith('generic ')
+    fits = [n for n in fits if generic(n) or n.split('@', 1)[1] == suffix]
+    return min(fits, key=lambda n: (n.split('@', 1)[1] != suffix, not generic(n), len(n), n), default=None)
+
+
+def _own_filaments(ps, tpl, sl, src, names):
+    """Filaments for a slicer whose presets can't be read (OrcaSlicer packs them): [(name, values)] per source slot.
+    The calibration's own filament of that type if it has one, else the name of a packed stock preset."""
     types = [(tpl.slot('filament_type', j) or [''])[0].upper() for j in range(tpl.n)]
-    keys = tpl.per_filament_keys()
+    keys, packed = tpl.per_filament_keys(), ps.packed_names('filament')
     out = []
-    for i, (ftype, src_name) in enumerate(want):
+    for i in range(src.n):
+        ftype = (src.slot('filament_type', i) or [''])[0]
+        name = None
         if names:
             name = names[i] if len(names) > i else names[-1]
             fits = [j for j in range(tpl.n) if tpl.filaments[j] == name]
-            problem = f'"{name}" is not in the {sl.label} calibration'
+            if not fits and not (name in packed and _is_type(name, ftype)):
+                raise SystemExit(f'"{name}" is not a stock {ftype} filament in {sl.label}.')
         else:
-            quals = _quals(src_name, ftype)
+            quals = _quals(src.filaments[i], ftype)
             fits = sorted((j for j in range(tpl.n) if types[j] == ftype.upper()),
                           key=lambda j: len(quals ^ _quals(tpl.filaments[j], ftype)))
-            problem = f'The {sl.label} calibration has no {ftype} filament'
+            if not fits:
+                name = _packed_filament(packed, tpl, ftype)
+                if not name:
+                    raise SystemExit(f'No stock {ftype} filament found in {sl.label} for {tpl.settings.get("printer_settings_id")}. '
+                                     f'Save a default project there with one added, then calibrate it.')
+        values = {k: tpl.slot(k, fits[0] if fits else 0) for k in keys}
+        values['filament_id'] = (tpl.slot('filament_ids', fits[0]) or [''])[0] if fits else ''
         if not fits:
-            raise SystemExit(f'{problem}, and {sl.label}\'s own presets can\'t be read. It has: '
-                             f'{", ".join(tpl.filaments)}. Save a default project there with that filament added, then '
-                             f'calibrate it.')
-        values = {k: tpl.slot(k, fits[0]) for k in keys}
-        values['filament_id'] = (tpl.slot('filament_ids', fits[0]) or [''])[0]
-        out.append((tpl.filaments[fits[0]], values))
+            for k in MATERIAL_KEYS:
+                mine = src.slot(k, i)
+                if k in values and mine:
+                    values[k] = [mine[0]] * len(values[k])
+            values['filament_vendor'] = [name.split()[0]]
+        out.append((tpl.filaments[fits[0]] if fits else name, values))
     return out
 
 
@@ -211,8 +247,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     chosen = []
     packed = not ps.idx['filament']
     if packed:
-        own = _own_filaments(tpl, sl, [((src.slot('filament_type', i) or [''])[0], src.filaments[i]) for i in range(n)],
-                             filaments)
+        own = _own_filaments(ps, tpl, sl, src, filaments)
         chosen = [name for name, _ in own]
     for i in range(0 if packed else n):
         if filaments:

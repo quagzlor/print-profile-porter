@@ -184,6 +184,32 @@ class PackedPresets(T.FakeSlicers):
         bambu = M.set_application(orca, '<model><metadata name="Application">BambuStudio-2.9</metadata></model>')
         self.assertEqual(bambu, '<model><metadata name="Application">BambuStudio-2.9</metadata><build/></model>')
 
+    def pack(self, *names):
+        with open(self.p(os.path.join('AppData', 'OrcaSlicer', 'system', 'Qidi.opc')), 'wb') as f:
+            f.write(b'ZCRO\x02\0\0\0' + b''.join(n.encode() + b'\x20\0\0\0\0\0\0\0filament/Q2/' + n.encode()
+                                                + b'.json\x03\0' for n in names))
+        self.tpl = self.project('orca.3mf', 'OrcaSlicer', filament_settings_id=['Generic PLA @Q2'],
+                                filament_type=['PLA'], nozzle_temperature=['220'], filament_ids=['GFL99'],
+                                filament_max_volumetric_speed=['14'], filament_start_gcode=['; orca'])
+
+    def test_a_type_missing_from_the_calibration_uses_the_name_of_a_packed_preset(self):
+        self.pack('Brand PETG @Q2', 'Generic PETG-CF @Q2', 'Generic PETG @Q2', 'Generic PETG @Other')
+        s = self.convert('PETG', 'PLA').settings
+        self.assertEqual(s['filament_settings_id'], ['Generic PETG @Q2', 'Generic PLA @Q2'])
+        self.assertEqual(s['filament_type'], ['PETG', 'PLA'])
+        self.assertEqual(s['nozzle_temperature'], ['250', '220'])      # the source's PETG, the calibration's PLA
+        self.assertEqual(s['filament_start_gcode'], ['; orca'] * 2)    # G-code never comes from the source
+        self.assertEqual(s['filament_ids'], ['', 'GFL99'])
+
+    def test_the_material_type_has_to_match_exactly(self):
+        self.pack('Generic PETG-CF @Q2', 'Brand Support For PETG @Q2', 'Generic TPU 95A @Q2', 'Generic PA @System')
+        with self.assertRaises(SystemExit):
+            self.convert('PETG')
+        self.assertEqual(self.convert('TPU').filaments, ['Generic TPU 95A @Q2'])
+        self.assertEqual(self.convert('PA').filaments, ['Generic PA @System'])
+        with self.assertRaises(SystemExit):
+            self.convert('PLA', filaments=['Generic PA @System'])
+
     def test_a_missing_type_says_what_to_do(self):
         with self.assertRaises(SystemExit) as e:
             self.convert('TPU')

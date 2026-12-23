@@ -59,11 +59,11 @@ If it can't find one of yours, make a `slicers.json` in this folder and tell it 
 The tool needs to know what "stock" looks like in each slicer, so it uses a default project from each one. I've included
 these, and they work straight away:
 
-| Slicer | Printer | Nozzles | Filament |
-|---|---|---|---|
-| Bambu Studio 2.9.2 | Bambu Lab P2S | 0.2mm, 0.4mm | any stock one |
-| Elegoo Slicer 1.5.3 | Elegoo Centauri Carbon 2 | 0.2mm, 0.4mm | any stock one |
-| OrcaSlicer 2.5 | Qidi Q2 | 0.2mm, 0.4mm | Generic PLA only |
+| Slicer | Printer | Nozzles |
+|---|---|---|
+| Bambu Studio 2.9.2 | Bambu Lab P2S | 0.2mm, 0.4mm |
+| Elegoo Slicer 1.5.3 | Elegoo Centauri Carbon 2 | 0.2mm, 0.4mm |
+| OrcaSlicer 2.5 | Qidi Q2 | 0.2mm, 0.4mm |
 
 If those are fine for you, go to Step 3. Otherwise, make your own:
 
@@ -79,8 +79,9 @@ python -m profile_port calibrate "My default.3mf"
 Note: You need one per printer and nozzle size. Once you've added your own for a slicer, it stops using my ones for that
 slicer.
 
-Note 2: OrcaSlicer packs its presets in a way the tool can't read, so it can only use the filaments in the default
-project. If you're converting to Orca, add one of each type you need (PLA, PETG etc) before you save it.
+Note 2: If you're converting to Orca, you'll get a stock filament of the right type (usually a Generic one), but check the
+temperatures and speeds before you print. Orca packs its presets in a way the tool can't fully read, so some of those
+values come from your original filament.
 
 If you'd like another slicer or printer included, ask in the [Issues
 tab](https://github.com/quagzlor/print-profile-porter/issues).
@@ -160,7 +161,7 @@ This was all on Windows 11, with OrcaSlicer 2.5.4, Bambu Studio 2.9.2 and Elegoo
 | From | To | What I tried |
 |---|---|---|
 | Orca (Qidi Q2) | Bambu Studio (P2S) and Elegoo Slicer (Centauri Carbon 2) | A few of my own prints with a 0.4mm nozzle, from one filament up to a multi-plate one with 6. I sliced them, and opened some in the slicers |
-| Bambu Studio | Orca | One print and a cube, sliced only |
+| Bambu Studio | Orca | One PETG print and some cubes, sliced only |
 | Bambu Studio | Elegoo Slicer | One print and a cube, sliced only |
 | Elegoo Slicer | Bambu Studio | Just a cube, sliced only |
 

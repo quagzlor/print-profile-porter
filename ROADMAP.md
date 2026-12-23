@@ -11,8 +11,6 @@ Open work, in the order it should be done. Remove an item when it's finished; th
 * **Exact prime tower sizes.** `convert` estimates them from a few towers measured in sliced G-code
   (`tower_reach` in `model.py`) and warns when a plate is tight. `--slice` could measure the real one.
 * **Thumbnails** without opening the slicer. Opening and saving the result there already refreshes them.
-* **More filaments in the included Orca defaults.** They only have Generic PLA, so converting any other type to Orca
-  needs your own calibration for now.
 * **More slicers and printers**, on request.
-* **Read Orca's packed `.opc` presets**, so converting to Orca can use any stock filament. They're in a binary layout that
-  can change between versions.
+* **Read Orca's packed `.opc` presets**, so converting to Orca can use the stock filament values too. Only the names are read
+  now; the values are in a binary layout that can change between versions.

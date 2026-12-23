@@ -1,5 +1,5 @@
 """Read a slicer's system and user presets and resolve them the way the slicer does."""
-import os
+import glob, os, re
 from .project import load_json
 
 TYPES = ('machine', 'process', 'filament')
@@ -38,6 +38,17 @@ class Presets:
 
     def has(self, t, name):
         return name in self.idx[t]
+
+    def packed_names(self, t):
+        """Names of the system presets in OrcaSlicer's packed .opc files. Only the names are read: the values sit in a
+        binary layout that can change between versions."""
+        out = []
+        for p in sorted(glob.glob(os.path.join(glob.escape(self.slicer.system_dir), '*.opc'))):
+            with open(p, 'rb') as f:
+                data = f.read()
+            for m in re.findall(rb'\b' + t.encode() + rb'/([^\x00-\x1f]{1,200}?)\.json', data):
+                out.append(m.decode('utf-8', 'replace').rsplit('/', 1)[-1])
+        return list(dict.fromkeys(out))
 
     def _pick(self, paths, near):
         v = _vendor(near) if near else None
