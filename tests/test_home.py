@@ -20,7 +20,7 @@ def run(*args):
     return code, out.getvalue()
 
 
-class Home(T.FakeSlicers):
+class HomeSetup(T.FakeSlicers):
     def setUp(self):
         super().setUp()
         self.install('ElegooSlicer', 'Elegoo')
@@ -44,6 +44,8 @@ class Home(T.FakeSlicers):
     def made(self, folder='.'):
         return sorted(f for f in os.listdir(self.p(folder)) if f.startswith('print '))
 
+
+class Home(HomeSetup):
     def test_home_is_remembered_and_keeps_other_settings(self):
         self.settings(slice=False)
         self.assertEqual(run('home', 'orca')[0], 0)
@@ -209,6 +211,15 @@ class PackedPresets(T.FakeSlicers):
         self.assertEqual(self.convert('PA').filaments, ['Generic PA @System'])
         with self.assertRaises(SystemExit):
             self.convert('PLA', filaments=['Generic PA @System'])
+
+    def test_your_own_match_picks_a_packed_preset(self):
+        self.pack('Brand PETG Fast @Q2', 'Brand PETG Fast @Other', 'Generic PETG @Q2', 'Brand PLA @Q2')
+        self.assertEqual(self.convert('PETG', 'PLA', matches={'Bambu PETG': 'brand petg fast'}).filaments,
+                         ['Brand PETG Fast @Q2', 'Generic PLA @Q2'])
+        self.assertEqual(self.convert('PLA', matches={'Bambu PLA': 'Generic PLA'}).filaments, ['Generic PLA @Q2'])
+        for bad in ('Brand PLA', 'Generic PLA', 'Nope'):
+            with self.assertRaises(SystemExit):
+                self.convert('PETG', matches={'Bambu PETG': bad})
 
     def test_a_missing_type_says_what_to_do(self):
         with self.assertRaises(SystemExit) as e:

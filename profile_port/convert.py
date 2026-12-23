@@ -96,17 +96,53 @@ def _packed_filament(names, tpl, ftype):
     return min(fits, key=lambda n: (n.split('@', 1)[1] != suffix, not generic(n), len(n), n), default=None)
 
 
+def _short(name):
+    return name.split('@', 1)[0].strip().lower()
+
+
+def match_for(matches, name):
+    """What settings.json says this source filament becomes, or None. "@..." can be left out of the name."""
+    by_name = {k.strip().lower(): v for k, v in (matches or {}).items()}
+    return by_name.get(name.strip().lower(), by_name.get(_short(name)))
+
+
+def _find_match(ps, tpl, sl, src, i, want):
+    """The full stock filament name for a match from settings.json, which can leave out "@..." too."""
+    ftype = (src.slot('filament_type', i) or [''])[0]
+    printer = tpl.settings.get('printer_settings_id')
+    suffix = next((f.split('@', 1)[1] for f in tpl.filaments if '@' in f), None)
+    if ps.idx['filament']:
+        def usable(n):
+            r = ps.resolve('filament', n)
+            cp = r.get('compatible_printers') or []
+            return (r.get('filament_type') or [''])[0].upper() == ftype.upper() and (not cp or printer in cp)
+        names = ps.instantiable('filament')
+    else:                                                  # packed presets: only their names can be read
+        own = {n: (tpl.slot('filament_type', j) or [''])[0] for j, n in enumerate(tpl.filaments)}
+        def usable(n):
+            if n in own:
+                return own[n].upper() == ftype.upper()
+            return _is_type(n, ftype) and n.partition('@')[2] in (suffix, 'System')
+        names = list(own) + ps.packed_names('filament')
+    w = want.strip().lower()
+    fits = [n for n in names if (n.lower() == w or _short(n) == w) and usable(n)]
+    if not fits:
+        raise SystemExit(f'settings.json matches "{src.filaments[i]}" to "{want}", but {sl.label} has no stock {ftype} '
+                         f'filament called that for {printer}.')
+    return min(fits, key=lambda n: (n.lower() != w, n.partition('@')[2] != suffix, n))
+
+
 def _own_filaments(ps, tpl, sl, src, names):
     """Filaments for a slicer whose presets can't be read (OrcaSlicer packs them): [(name, values)] per source slot.
+    names has the ones you picked, or None to match by type:
     The calibration's own filament of that type if it has one, else the name of a packed stock preset."""
     types = [(tpl.slot('filament_type', j) or [''])[0].upper() for j in range(tpl.n)]
     keys, packed = tpl.per_filament_keys(), ps.packed_names('filament')
     out = []
     for i in range(src.n):
         ftype = (src.slot('filament_type', i) or [''])[0]
-        name = None
-        if names:
-            name = names[i] if len(names) > i else names[-1]
+        name = names[i]
+        if name:
             fits = [j for j in range(tpl.n) if tpl.filaments[j] == name]
             if not fits and not (name in packed and _is_type(name, ftype)):
                 raise SystemExit(f'"{name}" is not a stock {ftype} filament in {sl.label}.')
@@ -212,7 +248,7 @@ def pick_process(ps, printer, template_process, want_lh, src_name):
 
 
 def convert(src_path, target, out_path, template=None, filaments=None, log=None, reset_template=False,
-            allow_nozzle_change=False):
+            allow_nozzle_change=False, matches=None):
     """Build the converted project. Writes it to out_path, or with out_path None only works out what would change
     (a dry run). Returns (out_path, Log, chosen filament presets, the converted Project)."""
     log = log or Log()
@@ -246,12 +282,17 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     n = src.n
     chosen = []
     packed = not ps.idx['filament']
+    if filaments:
+        picked = [filaments[min(i, len(filaments) - 1)] for i in range(n)]
+    else:
+        wants = [match_for(matches, src.filaments[i]) for i in range(n)]
+        picked = [w and _find_match(ps, tpl, sl, src, i, w) for i, w in enumerate(wants)]
     if packed:
-        own = _own_filaments(ps, tpl, sl, src, filaments)
+        own = _own_filaments(ps, tpl, sl, src, picked)
         chosen = [name for name, _ in own]
     for i in range(0 if packed else n):
-        if filaments:
-            chosen.append(filaments[i] if len(filaments) > i else filaments[-1])
+        if picked[i]:
+            chosen.append(picked[i])
             continue
         ftype = (src.slot('filament_type', i) or [''])[0]
         mv, nt = _num(src.slot('filament_max_volumetric_speed', i)), _num(src.slot('nozzle_temperature', i))

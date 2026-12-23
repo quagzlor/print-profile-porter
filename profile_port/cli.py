@@ -21,9 +21,13 @@ def _table(rows, head):
     return '\n'.join([line(head), line(['-' * x for x in w])] + [line(r) for r in rows])
 
 
+def _known():
+    return sorted(set(slicers.KNOWN) | set(slicers.discover()))
+
+
 def cmd_home(a):
     if a.slicer:
-        known = sorted(set(slicers.KNOWN) | set(slicers.discover()))
+        known = _known()
         if a.slicer not in known:
             raise SystemExit(f'I don\'t know a slicer called "{a.slicer}". Use one of: {", ".join(known)}.')
         settings.set_home(a.slicer)
@@ -125,14 +129,15 @@ def _targets(a, src, cfg):
     return todo, skipped
 
 
-def _convert_one(a, sid, out):
+def _convert_one(a, sid, out, matches):
     for name, p in (('source', a.source), ('template', a.template)):
         if p and same_file(out, p):
             raise SystemExit(f'Refusing to overwrite the {name} project {p}; choose another -o.')
     if not a.dry_run and os.path.exists(out) and not a.force:
-        raise SystemExit(f'{out} exists; pass --force to replace it.')
+        raise SystemExit(f'{out} already exists. Move or delete it first, or use --force to replace it.')
     path, log, chosen, result = C.convert(a.source, sid, None if a.dry_run else out, a.template, a.filament,
-                                          reset_template=a.reset_template, allow_nozzle_change=a.allow_nozzle_change)
+                                          reset_template=a.reset_template, allow_nozzle_change=a.allow_nozzle_change,
+                                          matches=matches)
     print(f'Dry run: nothing written (would write {out}).' if a.dry_run else f'Wrote {path}')
     for n in log.notes:
         print('  -', n)
@@ -152,6 +157,10 @@ def cmd_convert(a):
     for k in ('slice', 'reset_template', 'allow_nozzle_change'):          # what you type wins over settings.json
         if getattr(a, k) is None:
             setattr(a, k, cfg.get(k, False))
+    for sid in cfg.get('filaments') or {}:
+        if sid not in _known():
+            raise SystemExit(f'{settings.path()}: "filaments" has a slicer called "{sid}", which I don\'t know. '
+                             f'Use one of: {", ".join(_known())}.')
     if len(a.to or []) != 1:
         for option, value in (('-o', a.out), ('--template', a.template), ('--filament', a.filament)):
             if value:
@@ -168,7 +177,7 @@ def cmd_convert(a):
         if len(todo) > 1:
             print(f'\n===== {sid} =====')
         try:
-            _convert_one(a, sid, out)
+            _convert_one(a, sid, out, (cfg.get('filaments') or {}).get(sid))
             made.append((sid, out))
         except (SystemExit, Exception) as e:                               # one slicer's problem shouldn't stop the rest
             if len(todo) == 1:

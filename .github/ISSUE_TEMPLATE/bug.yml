@@ -1,0 +1,29 @@
+name: Bug report
+description: Something went wrong, or a converted file isn't right
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+  - type: input
+    id: slicers
+    attributes:
+      label: Which slicers, and which versions?
+      placeholder: From OrcaSlicer 2.5.4 to Bambu Studio 2.9.2
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did the tool say?
+      description: Copy everything it printed. Have a look through it first, since it can include folder names from your computer.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: If you can share the .3mf, put it in a .zip and drop it here. Only share it if you're happy for it to be public.

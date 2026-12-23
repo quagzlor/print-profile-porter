@@ -108,6 +108,10 @@ python -m profile_port convert "My print.3mf" --slice
 python -m profile_port convert "My print.3mf" --to elegoo -o "My print E.3mf"
 ```
 
+**Or just drag and drop:** on Windows, drag your `.3mf` onto `Drop 3mf here.bat` in this folder. You'll get the converted
+files next to the original. You can drop a few at once, and it'll ask for your home slicer the first time. It uses your
+[default settings](#default-settings).
+
 ### Step 4: Open it and save it
 
 Open each result in its slicer, have a look through the plates, and save it. You shouldn't get any "custom preset" or
@@ -225,16 +229,38 @@ out anything you don't need:
 | `to` | which slicers to convert to (default is all the ones it can) |
 | `slice` | `true` always slices and compares |
 | `out_dir` | the folder to save to (default is next to the original) |
+| `filaments` | your own filament matches, see below |
 | `reset_template`, `allow_nozzle_change` | the same as the options above |
 
 Anything you type wins over this file, so `--no-slice` skips slicing just this once.
+
+### Your own filament matches
+
+If you don't like the stock filament it picks, you can choose which one to use. Add `filaments` to the same file, with a
+list for each slicer you convert to:
+
+```json
+{
+  "home": "orca",
+  "filaments": {
+    "elegoo": {"Bambu PETG HF": "Elegoo Rapid PETG"},
+    "bambu": {"Creality Hyper PETG": "Bambu PETG Basic"}
+  }
+}
+```
+
+Your filament goes on the left, and the stock one you want goes on the right. You can leave out the `@...` part of the
+names. Anything you don't list still gets matched automatically.
+
+Note: Both have to be the same type, so you can't match PETG to PLA.
 
 ## How it decides things
 
 * **Process:** it uses the stock process from your calibration. If your layer height is different, it looks for the stock
   process with that layer height.
 * **Filament:** each slot gets the closest stock filament of the same type. It tries the printer's own brand first, then
-  the same kind (Silk, Wood, Matte etc), then the closest speed and temperature. Your colours stay the same.
+  the same kind (Silk, Wood, Matte etc), then the closest speed and temperature. Your own matches come before all of that.
+  Your colours stay the same.
 * **Settings:** it only brings over what you changed, plus anything those settings need to work.
 * **Plates:** everything gets moved to fit the new bed, and prime towers get moved out of the way of your models. It'll
   warn you if something doesn't fit, or if it's a tight squeeze.
@@ -247,7 +273,9 @@ Everything stays in this folder, so you can copy it to another computer and it a
 
 | Path | What it does |
 |---|---|
+| `Drop 3mf here.bat` | drag your files onto this to convert them |
 | `profile_port\cli.py` | the commands |
+| `profile_port\drop.py` | converts the files you dropped |
 | `profile_port\project.py` | reads and writes 3mf files |
 | `profile_port\settings.py` | reads `settings.json` |
 | `profile_port\slicers.py` | finds your slicers, and works out which one made a file |
