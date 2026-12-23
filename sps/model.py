@@ -104,8 +104,42 @@ def _compose(outer, inner):
     return out
 
 
+def _hull(pts):
+    """Convex hull of (x, y) points, counter-clockwise."""
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def half(ps):
+        h = []
+        for p in ps:
+            while len(h) > 1 and ((h[-1][0] - h[-2][0]) * (p[1] - h[-2][1])
+                                  - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0])) <= 0:
+                h.pop()
+            h.append(p)
+        return h[:-1]
+    return half(pts) + half(pts[::-1])
+
+
+def _hits(rect, hull):
+    """True if an axis-aligned rectangle overlaps a counter-clockwise convex outline."""
+    xs, ys = [p[0] for p in hull], [p[1] for p in hull]
+    if rect[0] >= max(xs) or rect[2] <= min(xs) or rect[1] >= max(ys) or rect[3] <= min(ys):
+        return False
+    corners = [(x, y) for x in (rect[0], rect[2]) for y in (rect[1], rect[3])]
+    for (ax, ay), (bx, by) in zip(hull, hull[1:] + hull[:1]):       # an edge with the whole rectangle outside it?
+        if all((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= 0 for cx, cy in corners):
+            return False
+    return True
+
+
 def item_footprints(files):
     """{build item object id: (minx, miny, maxx, maxy)} in bed coordinates, from the mesh vertices."""
+    return {o: box for o, (box, _) in item_shapes(files).items()}
+
+
+def item_shapes(files):
+    """{build item object id: (bounding box, convex outline)} in bed coordinates, from the mesh vertices."""
     VERT = re.compile(rb'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"')
     hull = {}                                            # (path, object id) -> sampled vertices
 
@@ -135,7 +169,12 @@ def item_footprints(files):
                 x, y, _ = _apply(m, p)
                 xs.append(x); ys.append(y)
         if xs:
-            out[oid] = (min(xs), min(ys), max(xs), max(ys))
+            low, high = {}, {}                           # only the extremes of each 0.1 mm strip can be on the hull
+            for p in zip(xs, ys):
+                b = round(p[0], 1)
+                low[b] = min(low.get(b, p), p, key=lambda q: q[1])
+                high[b] = max(high.get(b, p), p, key=lambda q: q[1])
+            out[oid] = ((min(xs), min(ys), max(xs), max(ys)), _hull([*low.values(), *high.values()]))
     return out
 
 
@@ -151,13 +190,25 @@ def _bed(settings):
     return (min(xs), min(ys), max(xs), max(ys)), ex
 
 
-TOWER_DEPTH = 25.0       # a prime tower's depth is only known after slicing; a typical two-colour one
+# A prime tower's real size is only known after slicing. These come from towers measured in Bambu Studio and Elegoo
+# Slicer G-code: the brim starts up to 7 mm before the set position, and the tower's area grows with the number of
+# filament changes per layer (about 26 mm square for two filaments, 45 mm for four). Materials that need more purging
+# make it deeper: 56 mm for PETG with PETG-CF. So towers get TOWER_ROOM in depth where the plate has it.
+TOWER_LEAD = 7.0
+TOWER_SIDE = 26.0
+TOWER_ROOM = 60.0
 
 
-def tower_rect(settings, x, y):
+def tower_reach(settings, filaments=2):
+    """(before, right, up): how far a prime tower with its brim may extend from its set position."""
     w = _first(settings.get('prime_tower_width'), 35)
     brim = _first(settings.get('prime_tower_brim_width'), 3)
-    return (x - brim, y - brim, x + w + brim, y + TOWER_DEPTH + brim)
+    side = TOWER_SIDE * math.sqrt(max(filaments - 1, 1))
+    return max(TOWER_LEAD, brim), max(w + 3, side) + brim, side + brim
+
+
+def _filaments(multi, plate):
+    return multi[plate] if isinstance(multi, dict) and plate in multi else 2
 
 
 def relayout_plates(files, src_settings, dst_settings, multi=None):
@@ -173,7 +224,8 @@ def relayout_plates(files, src_settings, dst_settings, multi=None):
     plate_list = plates(ms)
     n = max([i for i, _ in plate_list] or [1])
     cols = max(1, math.ceil(math.sqrt(n)))
-    foot = item_footprints(files)
+    shapes = item_shapes(files)
+    foot = {o: box for o, (box, _) in shapes.items()}
     main = files['3D/3dmodel.model'].decode('utf-8')
     shift, warn, info = {}, [], {}
     for idx, oids in plate_list:
@@ -186,7 +238,11 @@ def relayout_plates(files, src_settings, dst_settings, multi=None):
         tx0, ty0 = col * dw * PLATE_GAP + d_bed[0], -row * dh * PLATE_GAP + d_bed[1]
         sx0, sy0 = col * sw * PLATE_GAP + s_bed[0], -row * sh * PLATE_GAP + s_bed[1]
         if multi and idx in multi and len(swx) >= idx and len(swy) >= idx:
-            r = tower_rect(src_settings, float(swx[idx - 1]) + sx0, float(swy[idx - 1]) + sy0)
+            before, right, up = tower_reach(src_settings, _filaments(multi, idx))
+            wx, wy = float(swx[idx - 1]) + sx0, float(swy[idx - 1]) + sy0
+            r = (wx - before, wy - before, wx + right, wy + up)
+            # the estimate is generous: don't let it make a plate that fits look too big for the bed
+            r = (max(r[0], sx0), max(r[1], sy0), min(r[2], sx0 + sw), min(r[3], sy0 + sh))
             gx0, gy0, gx1, gy1 = min(gx0, r[0]), min(gy0, r[1]), max(gx1, r[2]), max(gy1, r[3])
         keep = (abs(sw - dw) < 1e-6 and abs(sh - dh) < 1e-6 and not d_ex
                 and gx0 >= sx0 and gy0 >= sy0 and gx1 <= sx0 + sw and gy1 <= sy0 + sh)
@@ -194,7 +250,8 @@ def relayout_plates(files, src_settings, dst_settings, multi=None):
         dy = 0.0 if keep else ty0 + (dh - (gy1 - gy0)) / 2 - gy0
         # plate-local: offset that maps a source plate-local point (the wipe tower) to the target plate
         info[idx] = {'off': (sx0 + dx - tx0, sy0 + dy - ty0),
-                     'boxes': [(b[0] + dx - tx0, b[1] + dy - ty0, b[2] + dx - tx0, b[3] + dy - ty0) for b in boxes]}
+                     'boxes': [(b[0] + dx - tx0, b[1] + dy - ty0, b[2] + dx - tx0, b[3] + dy - ty0) for b in boxes],
+                     'hulls': [[(x + dx - tx0, y + dy - ty0) for x, y in shapes[o][1]] for o in oids if o in foot]}
         if keep:
             continue
         if gx1 - gx0 > dw or gy1 - gy0 > dh:
@@ -203,8 +260,7 @@ def relayout_plates(files, src_settings, dst_settings, multi=None):
         elif d_ex:
             ex = (d_ex[0] + tx0 - d_bed[0], d_ex[1] + ty0 - d_bed[1], d_ex[2] + tx0 - d_bed[0], d_ex[3] + ty0 - d_bed[1])
             for o in oids:
-                b = foot.get(o)
-                if b and b[0] + dx < ex[2] and b[2] + dx > ex[0] and b[1] + dy < ex[3] and b[3] + dy > ex[1]:
+                if o in shapes and _hits(ex, [(x + dx, y + dy) for x, y in shapes[o][1]]):
                     warn.append(f'plate {idx}: object {o} overlaps the excluded bed area; move it in the slicer.')
         for o in oids:
             shift[o] = (dx, dy)
@@ -226,42 +282,51 @@ def place_wipe_towers(settings, src_settings, info, n_plates, multi=None):
     is used. Returns notes."""
     (bed, ex) = _bed(settings)
     bw, bh = bed[2] - bed[0], bed[3] - bed[1]
-    w = float(_first(settings.get('prime_tower_width'), 35))
-    brim = float(_first(settings.get('prime_tower_brim_width'), 3))
     margin = 3.0
     sx = _list(src_settings.get('wipe_tower_x'))
     sy = _list(src_settings.get('wipe_tower_y'))
     tx, ty = _list(settings.get('wipe_tower_x')), _list(settings.get('wipe_tower_y'))
-    dx_, dy_ = w + brim, TOWER_DEPTH + brim             # extent beyond (x, y)
+    before, dx_, dy_ = tower_reach(settings)
     dflt = (float(tx[0]) if tx else bw - dx_ - 20, float(ty[0]) if ty else bh - dy_ - 20)
     xs, ys, notes = [], [], []
 
-    def clear(x, y, boxes):
-        if x - brim < 0 or y - brim < 0 or x + dx_ > bw or y + dy_ > bh:
+    def clear(x, y, pi):
+        if x - before < 0 or y - before < 0 or x + dx_ > bw or y + dy_ > bh:
             return False
-        r = (x - brim - margin, y - brim - margin, x + dx_ + margin, y + dy_ + margin)
+        r = (x - before - margin, y - before - margin, x + dx_ + margin, y + dy_ + margin)
         if ex and r[0] < ex[2] - bed[0] and r[2] > ex[0] - bed[0] and r[1] < ex[3] - bed[1] and r[3] > ex[1] - bed[1]:
             return False
-        return not any(r[0] < b[2] and r[2] > b[0] and r[1] < b[3] and r[3] > b[1] for b in boxes)
+        hulls = pi.get('hulls') or [[(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])] for b in pi['boxes']]
+        return not any(_hits(r, h) for h in hulls)
 
     for i in range(1, n_plates + 1):
         pi = info.get(i, {'off': (0, 0), 'boxes': []})
+        before, dx_, least = tower_reach(settings, _filaments(multi, i))
+        dy_ = least
         if len(sx) >= i and len(sy) >= i:
             x, y = float(sx[i - 1]) + pi['off'][0], float(sy[i - 1]) + pi['off'][1]
         else:
             x, y = dflt
         if multi is not None and i not in multi:          # single-filament plate: no tower; just keep it on the bed
-            x = min(max(x, brim), bw - dx_); y = min(max(y, brim), bh - dy_)
-        elif not clear(x, y, pi['boxes']):
-            cands = [(cx, cy) for cx in range(int(brim) + 1, int(bw - dx_), 5) for cy in range(int(brim) + 1, int(bh - dy_), 5)
-                     if clear(cx, cy, pi['boxes'])]
-            if cands:
-                nx, ny = min(cands, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
-                notes.append(f'plate {i}: prime tower moved to ({nx}, {ny}) to clear the models.')
-                x, y = float(nx), float(ny)
+            x = min(max(x, before), bw - dx_); y = min(max(y, before), bh - dy_)
+        else:
+            for dy_ in sorted({max(d, least) for d in (TOWER_ROOM, 50, 40, least)}, reverse=True):   # roomiest first
+                if clear(x, y, pi):
+                    break
+                cands = [(cx, cy) for cx in range(math.ceil(before), int(bw - dx_) + 1, 3)
+                         for cy in range(math.ceil(before), int(bh - dy_) + 1, 3) if clear(cx, cy, pi)]
+                if cands:
+                    nx, ny = min(cands, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+                    notes.append(f'plate {i}: prime tower moved to ({nx}, {ny}) to clear the models.')
+                    x, y = float(nx), float(ny)
+                    break
             else:
+                dy_ = TOWER_ROOM                          # nothing fits; the note below says so
                 notes.append(f'plate {i}: no clear spot for the prime tower; place it in the slicer if this plate '
                              f'uses more than one filament.')
+            if dy_ < TOWER_ROOM:
+                notes.append(f'plate {i}: little room for the prime tower (about {dy_:.0f} mm deep); slice it and check '
+                             f'that the tower stays on the bed and clear of the models.')
         xs.append(_fmt(round(x, 3))); ys.append(_fmt(round(y, 3)))
     return xs, ys, notes
 

@@ -121,6 +121,17 @@ class SafeWriting(Tmp):
         self.assertEqual(sorted(os.listdir(self.d)), ['a.3mf', 'b.3mf'])
 
 
+class Slots(Tmp):
+    def test_slots_can_store_different_numbers_of_values(self):
+        # OrcaSlicer 2.5: a filament with hotend variants stores one value per variant; filament_self_index says whose
+        pr = PJ.Project(make_3mf(self.p('a.3mf')))
+        pr.settings = {'filament_settings_id': ['A', 'B', 'C'], 'filament_self_index': ['1', '2', '2', '2', '3'],
+                       'nozzle_temperature': ['220', '230', '231', '232', '255'], 'filament_type': ['PLA', 'PLA', 'PETG']}
+        self.assertEqual([pr.slot('nozzle_temperature', i) for i in range(3)], [['220'], ['230', '231', '232'], ['255']])
+        self.assertEqual([pr.slot('filament_type', i) for i in range(3)], [['PLA'], ['PLA'], ['PETG']])
+        self.assertIn('nozzle_temperature', pr.per_filament_keys())
+
+
 class Values(unittest.TestCase):
     def test_same_treats_slicer_spellings_as_equal(self):
         self.assertTrue(PJ.same('12', '12.0'))
@@ -170,6 +181,43 @@ class Plates(Tmp):
         # tower footprint (brim 3, width 35, depth ~25) plus the 3 mm margin must not touch the model's box
         self.assertTrue(x + 38 + 3 <= 90 or x - 6 >= 160 or y + 28 + 3 <= 90 or y - 6 >= 160, (x, y))
         self.assertTrue(notes)
+
+    def test_wipe_tower_fits_beside_a_diagonal_object(self):
+        # a long part at 45 degrees: its bounding box covers the bed, but two corners are free
+        settings = {'printable_area': ['0x0', '256x0', '256x256', '0x256'], 'prime_tower_width': '35',
+                    'wipe_tower_x': ['110'], 'wipe_tower_y': ['110']}
+        hull = [(5, 5), (60, 5), (250, 195), (250, 250), (195, 250), (5, 60)]
+        info = {1: {'off': (0, 0), 'boxes': [(5, 5, 250, 250)], 'hulls': [hull]}}
+        xs, ys, notes = M.place_wipe_towers(settings, settings, info, 1, multi={1: 4})
+        x, y = float(xs[0]), float(ys[0])
+        self.assertIn('moved', notes[0])
+        self.assertTrue(x - y > 100 or y - x > 100, (x, y))
+
+    def test_wipe_tower_keeps_room_for_what_the_slicers_really_print(self):
+        # measured on sliced plates: up to 7 mm before the set position, and 45 mm past it with 4 filaments
+        settings = {'printable_area': ['0x0', '256x0', '256x256', '0x256'], 'prime_tower_width': '35'}
+        for start in ('0', '213'):
+            src = dict(settings, wipe_tower_x=[start], wipe_tower_y=[start])
+            xs, ys, _ = M.place_wipe_towers(settings, src, {}, 1, multi={1: 4})
+            for v in (float(xs[0]), float(ys[0])):
+                self.assertGreaterEqual(v - 7, 0)
+                self.assertLessEqual(v + 45, 256)
+
+    def test_wipe_tower_takes_the_roomiest_spot_and_warns_when_tight(self):
+        # a PETG / PETG-CF tower measured 56 mm deep, twice a same-material one
+        settings = {'printable_area': ['0x0', '256x0', '256x256', '0x256'], 'prime_tower_width': '35',
+                    'wipe_tower_x': ['100'], 'wipe_tower_y': ['220']}
+        for free, tight in ((80, False), (50, True)):               # free strip along the top of the bed
+            with self.subTest(free=free):
+                info = {1: {'off': (0, 0), 'boxes': [(0, 0, 256, 256 - free)]}}
+                xs, ys, notes = M.place_wipe_towers(settings, settings, info, 1, multi={1: 2})
+                self.assertEqual(any('little room' in n for n in notes), tight, notes)
+                if not tight:
+                    self.assertLessEqual(float(ys[0]) + 57, 256)
+
+    def test_hulls_follow_the_mesh(self):
+        pr = PJ.Project(make_3mf(self.p('a.3mf'), items=[('1', 130, 130)]))
+        self.assertEqual(sorted(M.item_shapes(pr.files)['1'][1]), [(130, 130), (130, 140), (140, 130), (140, 140)])
 
 
 class LocalConfig(Tmp):
@@ -261,6 +309,19 @@ class RecordOfChanges(Tmp):
         pr = self.convert(src, self.project('tpl.3mf', 'BambuStudio', ('brim_type',), brim_type='no_brim'))
         self.assertEqual(pr.settings['brim_type'], 'no_brim')
         self.assertEqual(pr.recorded_changes()['process'], ['brim_type'])
+
+    def test_report_ignores_what_only_depends_on_the_plate_and_slot_count(self):
+        cal = self.project('cal.3mf', 'BambuStudio', filament_settings_id=['Bambu PETG'] * 2,
+                           filament_type=['PETG'] * 2, wipe_tower_x=['15'], wipe_tower_y=['220'],
+                           flush_volumes_matrix=['0', '190', '670', '0'], flush_volumes_vector=['140'] * 4,
+                           min_temperature_when_ec=['-1'] * 2, overhang_threshold_participating_cooling=['95%'] * 2)
+        B.calibrate(cal)
+        src = self.project('src.3mf', 'BambuStudio', ('wall_loops',), wall_loops='3', wipe_tower_x=['3'],
+                           wipe_tower_y=['3'], flush_volumes_matrix=['0'], flush_volumes_vector=['140'] * 2,
+                           min_temperature_when_ec=['-1'], overhang_threshold_participating_cooling=['95%'])
+        ch = B.changes(PJ.Project(src))
+        self.assertEqual({lab: rows for lab, _, _, rows in ch.sections},
+                         {'Process': [('wall_loops', '3', '2')], 'Filament 1': [], 'Printer': []})
 
     def test_report_shows_recorded_changes_the_stock_preset_leaves_out(self):
         src = self.project('src.3mf', 'BambuStudio', ('brim_type', 'wall_loops'), brim_type='no_brim', wall_loops='3')

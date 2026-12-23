@@ -91,9 +91,27 @@ FILAMENT_SIDE = {
     'pressure_advance', 'enable_pressure_advance', 'required_nozzle_HRC', 'during_print_exhaust_fan_speed',
     'complete_print_exhaust_fan_speed', 'pre_start_fan_time', 'impact_strength_z', 'fins_extrude_safe_temp',
     'first_x_layer_part_fan_speed', 'first_x_layer_optional_fan_speed', 'optional_cooling_fan_speed',
-    'close_optional_fan_first_x_layers', 'optional_fan_full_speed_layer'}
+    'close_optional_fan_first_x_layers', 'optional_fan_full_speed_layer', 'initial_layer_fan_speed',
+    'chamber_temperatures', 'chamber_minimal_temperature', 'pellet_flow_coefficient', 'min_temperature_when_ec',
+    'overhang_threshold_participating_cooling', 'override_process_overhang_speed', 'circle_compensation_speed',
+    'cooling_perimeter_transition_distance', 'cooling_slowdown_logic', 'no_slow_down_for_cooling_on_outwalls',
+    'effect_plate_temp', 'effect_plate_temp_initial_layer', 'diameter_limit',
+    'counter_coef_1', 'counter_coef_2', 'counter_coef_3', 'counter_limit_min', 'counter_limit_max',
+    'hole_coef_1', 'hole_coef_2', 'hole_coef_3', 'hole_limit_min', 'hole_limit_max'}
 NOT_PER_FILAMENT = {'filament_map_mode', 'filament_type_map', 'flush_volumes_matrix', 'flush_volumes_vector',
                     'different_settings_to_system', 'inherits_group', 'filament_settings_id'}
+
+
+def slot_values(settings, v, i, n):
+    """Filament slot i's part of a per-slot list. Slots can hold different numbers of values (one per hotend
+    variant of that filament); filament_self_index then names the slot each value belongs to."""
+    owners = settings.get('filament_self_index')
+    if isinstance(owners, list) and len(owners) == len(v) > n:
+        mine = [x for x, o in zip(v, owners) if str(o) == str(i + 1)]
+        if mine:
+            return mine
+    L = max(len(v) // max(n, 1), 1)
+    return v[i * L:(i + 1) * L]
 
 
 class Project:
@@ -161,20 +179,20 @@ class Project:
 
     def per_filament_keys(self, filament_preset_keys=()):
         n = max(self.n, 1)
+        total = len(self.settings.get('filament_self_index') or [])      # slots with different numbers of values
         out = set()
         for k, v in self.settings.items():
-            if not isinstance(v, list) or k in NOT_PER_FILAMENT or len(v) % n:
+            if not isinstance(v, list) or k in NOT_PER_FILAMENT or (len(v) % n and len(v) != total):
                 continue
             if k.startswith('filament_') or k in FILAMENT_SIDE or k in filament_preset_keys:
                 out.add(k)
         return out
 
-    def slot(self, key, i, width=None):
+    def slot(self, key, i):
         v = self.settings.get(key)
         if not isinstance(v, list):
             return v
-        L = width or max(len(v) // max(self.n, 1), 1)
-        return v[i * L:(i + 1) * L]
+        return slot_values(self.settings, v, i, self.n)
 
 
 # ---- comparing values the way the slicer means them ----

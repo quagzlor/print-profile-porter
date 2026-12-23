@@ -217,8 +217,8 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         if k in dev or k == 'filament_dev_value_count':
             continue
         v = T[k]
-        L = len(v) // tn
-        slot0 = v[:L]
+        slot0 = tpl.slot(k, 0) if k in tpl.settings else v[:len(v) // tn]
+        L = len(slot0)
         newv = []
         for i, r in enumerate(resolved):
             chunk = list(slot0)
@@ -238,7 +238,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     if 'filament_self_index' in T:
         # one entry per slot per hotend variant: the P2S stores 3 per slot ('1 1 1 2 2 2'), the A1 one. Bambu Studio
         # can't load a project where this doesn't match filament_extruder_variant.
-        width = max(len(M._list(tpl.settings['filament_self_index'])) // tn, 1)   # from the template, before resizing
+        width = max(len(tpl.slot('filament_self_index', 0)), 1)       # from the template, before resizing
         T['filament_self_index'] = [str(i + 1) for i in range(n) for _ in range(width)]
     sm = src.settings.get('flush_volumes_matrix') or []
     T['flush_volumes_matrix'] = sm if len(sm) == n * n else [('0' if i == j else '280') for i in range(n) for j in range(n)]
@@ -248,7 +248,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
     # every per-slot list must now hold the template's per-slot width for n slots, or the slicer can't load the file
     for k in per | {'filament_self_index'}:
         if k in T and k in tpl.settings and isinstance(T[k], list) and k not in dev and k != 'filament_dev_value_count':
-            w = len(M._list(tpl.settings[k])) // tn
+            w = len(tpl.slot(k, 0))
             if w and len(T[k]) != w * n:
                 raise SystemExit(f'Internal error: {k} has {len(T[k])} values for {n} slots (expected {w * n}). '
                                  f'Nothing was written; please report this with the source file.')
@@ -364,7 +364,8 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
         del out.files[name]                                   # cached slice results of the source
     pe = M.plate_extruders(out.text('Metadata/model_settings.config'))
     painted = any(b'paint_color' in v for k, v in out.files.items() if k.startswith('3D/'))
-    multi = set(pe) if painted else {i for i, s in pe.items() if len(s) > 1}
+    # {plate: filaments on it} for plates that get a prime tower; a painted model may use any of them
+    multi = {i: max(n, 2) if painted else len(s) for i, s in pe.items() if painted or len(s) > 1}
     main, warn, moved, pinfo = M.relayout_plates(out.files, src.settings, T, multi)
     if moved:
         log.notes.append(f'Moved {moved} object(s) onto the {target} plate grid (each plate centred on its bed).')

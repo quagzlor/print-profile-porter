@@ -9,12 +9,15 @@ A baseline comes from, in order of preference:
 """
 import os, json, re, shutil, datetime
 from . import slicers, presets as P
-from .project import Project, same, load_json, write_atomic, same_file
+from .project import Project, same, load_json, write_atomic, same_file, slot_values
 
 # Per-slot bookkeeping, not settings: a slot's colour, its own number, and how many drying values Bambu stores for
 # each slot. A default project's second slot differs in these from the first without anything having been changed.
 SLOT_IDENTITY = {'filament_colour', 'filament_multi_colour', 'filament_self_index', 'filament_dev_value_count',
                  'filament_ids', 'default_filament_colour', 'filament_colour_type'}
+
+# Belongs to the project, not to a preset: where the prime towers stand and how much each colour change purges.
+PROJECT_DATA = {'wipe_tower_x', 'wipe_tower_y', 'flush_volumes_matrix', 'flush_volumes_vector'}
 
 DATA = os.environ.get('SPS_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
@@ -118,8 +121,8 @@ def _diff(settings, base, keys, slot=None, n=1, skip=()):
             L = len(ref) if isinstance(ref, list) else 1
             if isinstance(ref, list) and len(ref) == n * L and n > 1:
                 ref = ref[slot * L:(slot + 1) * L]
-            if len(mine) == n * L:
-                mine = mine[slot * L:(slot + 1) * L]
+            if len(mine) == n * L or len(mine) == len(settings.get('filament_self_index') or []):
+                mine = slot_values(settings, mine, slot, n)
         if not same(mine, ref, k):
             rows.append((k, mine, ref) if 'gcode' not in k else
                         (k, f'<custom G-code, {len(str(mine))} chars>', f'<{len(str(ref))} chars>'))
@@ -172,7 +175,7 @@ def changes(pr, use_calibration=True):
             for k in keys:
                 mine = pr.slot(k, slot) if t == 'filament' else s[k]
                 ref = cal.slot(k, cslot) if t == 'filament' else cs[k]
-                if k in P.META or (t == 'filament' and k in SLOT_IDENTITY):
+                if k in P.META or k in SLOT_IDENTITY or k in PROJECT_DATA:
                     continue
                 if not same(mine, ref, k):
                     rows.append((k, mine, ref) if 'gcode' not in k else
@@ -181,7 +184,8 @@ def changes(pr, use_calibration=True):
             return
         base, how = sysv
         if base is not None:
-            skip = (fil_keys | per_fil) if t != 'filament' else SLOT_IDENTITY   # per-slot keys are filament ones
+            # per-slot keys are filament ones
+            skip = SLOT_IDENTITY | PROJECT_DATA | ((fil_keys | per_fil) if t != 'filament' else set())
             rows = _diff(s, base, base.keys(), slot, pr.n, skip)
             # preset files don't list every setting (brim_type, for one); for those, go by the slicer's own record
             for k in recorded:
