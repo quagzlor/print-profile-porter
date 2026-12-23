@@ -1,58 +1,81 @@
 # print-profile-porter
 
-Rebuild a 3D-print project for another Orca-family slicer, on that slicer's **stock** printer and filament presets.
+Take a print you've set up in one slicer, and get a clean project for another one.
 
-Print-sharing sites each want their own slicer: MakerWorld wants a Bambu Studio project, Nexprint wants an Elegoo
-Slicer one, and both reject projects on custom presets. If you tune a print in OrcaSlicer (or any fork), `ppp`
-turns it into a clean project for each site. It keeps your model, plates, parts, modifiers and per-object settings.
-It carries over the process settings you actually changed and leaves everything else on stock.
+I tune my prints in OrcaSlicer, but the sites all want something different. MakerWorld wants a Bambu Studio project,
+Nexprint wants an Elegoo Slicer one, and both reject anything with custom presets. Redoing every plate by hand each
+time gets old fast, so I made this.
 
-Works with OrcaSlicer, Bambu Studio, Elegoo Slicer, QIDI Studio, Creality Print, Snapmaker Orca, Anycubic Slicer
-Next, and any other fork that keeps system profiles under `%APPDATA%\<Slicer>\system`. Windows is the tested
-platform. It needs Python 3.9 or newer and nothing else: no packages to install.
+You give it your project, and it rebuilds it on the other slicer's **stock** printer and filament presets. Your model,
+plates, parts, modifiers and per-object settings all stay. The process settings you changed come along too, and
+everything else is left on stock.
+
+It should work with OrcaSlicer, Bambu Studio, Elegoo Slicer, QIDI Studio, Creality Print, Snapmaker Orca, Anycubic
+Slicer Next, and any other Orca-family fork that keeps its profiles in `%APPDATA%\<Slicer>\system`. I've mainly used it
+to go from Orca to Bambu Studio and Elegoo Slicer, on Windows.
+
+You'll need Python 3.9 or newer. That's it, there's nothing else to install.
 
 ## Quick start
 
-Everything happens inside this folder. Run the commands from here.
+Download this folder, open a terminal in it, and run everything from there.
 
-1. **See what's installed.**
-
-   ```
-   python -m ppp slicers
-   ```
-
-2. **Calibrate each slicer you publish for, once**, with a default project from that slicer. `defaults\` has ready
-   ones for the Bambu Lab P2S (Bambu Studio 2.9.2) and the Elegoo Centauri Carbon 2 (Elegoo Slicer 1.5.3), each
-   with a 0.2 mm and a 0.4 mm nozzle:
-
-   ```
-   python -m ppp calibrate "defaults\Default Bambu 0.4mm.3mf"
-   python -m ppp calibrate "defaults\Default Elegoo 0.4mm.3mf"
-   python -m ppp calibrations
-   ```
-
-   For another printer, nozzle, process or slicer version, save your own: in that slicer, make a new project, pick
-   the stock printer, nozzle, process and filament you publish with, add any object, change nothing else, and save
-   it anywhere. Then run `calibrate` on that file.
-
-   Do one per printer and nozzle size: a 0.2 mm nozzle project needs a 0.2 mm calibration.
-
-3. **Convert.**
-
-   ```
-   python -m ppp convert "My print.3mf" --to bambu --dry-run     # see what would happen, write nothing
-   python -m ppp convert "My print.3mf" --to bambu --slice       # write "My print bambu.3mf" and compare slices
-   python -m ppp convert "My print.3mf" --to elegoo -o "My print E.3mf"
-   ```
-
-4. **Open the result in its slicer once** and save it. It should load with no "custom preset" or "third-party"
-   warning. Saving refreshes the plate thumbnails, which `ppp` keeps from the source.
-
-### A worked example
+### Step 1: See which slicers you have
 
 ```
-> python -m ppp convert "Bit Case.3mf" --to bambu -o "Bit Case B.3mf" --slice
-Wrote Bit Case B.3mf
+python -m profile_port slicers
+```
+
+### Step 2: Calibrate
+
+The tool needs to know what "stock" looks like in each slicer, so you give it a default project from each one. You only
+need to do this once.
+
+I've put some in `defaults\` for the Bambu Lab P2S (Bambu Studio 2.9.2) and the Elegoo Centauri Carbon 2 (Elegoo Slicer
+1.5.3), with 0.2mm and 0.4mm nozzles:
+
+```
+python -m profile_port calibrate "defaults\Default Bambu 0.4mm.3mf"
+python -m profile_port calibrate "defaults\Default Elegoo 0.4mm.3mf"
+python -m profile_port calibrations
+```
+
+Using something else? Make your own:
+
+1. Start a new project in that slicer.
+2. Pick the stock printer, nozzle, process and filament you want to publish with.
+3. Add any object. A cube is fine.
+4. Don't change anything else! Save it, then run `calibrate` on that file.
+
+Note: You need one per printer and nozzle size. A 0.2mm project needs a 0.2mm calibration.
+
+### Step 3: Convert
+
+I recommend doing a dry run first. It shows you what would happen, without writing anything.
+
+```
+python -m profile_port convert "My print.3mf" --to bambu --dry-run
+```
+
+If that looks good, do it for real. `--slice` also slices both versions, so you can compare the time and filament:
+
+```
+python -m profile_port convert "My print.3mf" --to bambu --slice
+python -m profile_port convert "My print.3mf" --to elegoo -o "My print E.3mf"
+```
+
+### Step 4: Open it and save it
+
+Open the result in its slicer, have a look through the plates, and save it. You shouldn't get any "custom preset" or
+"third-party" warnings. Saving also updates the thumbnails, since the tool just keeps the old ones.
+
+## What you'll see
+
+Here's one of mine, going from Orca to Bambu Studio:
+
+```
+> python -m profile_port convert "My print.3mf" --to bambu -o "My print B.3mf" --slice
+Wrote My print B.3mf
   - Filaments: slot 1 Creality Hyper PETG @Qidi Q2 0.4 nozzle -> Bambu PETG HF @BBL P2S 0.4 nozzle; ...
   - Moved 6 object(s) onto the bambu plate grid (each plate centred on its bed).
   - plate 1: prime tower moved to (159, 199) to clear the models.
@@ -76,122 +99,107 @@ plate 1  3h38m / 146.8 + 1.6 g  3h30m / 142.8 + 1.3 g
 ...
 ```
 
-"Check against stock presets" re-reads the result: here only the 4 process settings you changed differ from stock,
-and the filaments and printer are untouched.
+The "Check against stock presets" line is the one to look at. Here, the only things that aren't stock are the 4 process
+settings I changed. The filaments and printer should be at 0, that's what the sites want.
+
+## What doesn't carry over
+
+* **Filament tuning.** Flow ratio, temperatures, volumetric speed etc. The sites want stock filaments, so you get the
+  closest stock one instead.
+* **Printer changes.** Custom G-code, nozzle type and so on. The printer stays stock.
+* **Things the other slicer can't do.** For example, Orca can add brim ears automatically, but in Bambu Studio you have
+  to paint them on by hand. You'll get a warning for these.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `ppp slicers` | Orca-family slicers found on this computer, their program and calibration count |
-| `ppp calibrate FILE [--slicer ID]` | register a default project as that slicer's baseline |
-| `ppp calibrations` | list registered baselines |
-| `ppp report FILE... [--out R.md]` | what each project changed from its slicer's defaults, per process, filament slot and printer |
-| `ppp convert FILE --to ID` | rebuild a project for another slicer on its stock presets |
-| `ppp slice FILE [--slicer ID]` | slice every plate with the slicer's own command line; time and grams per plate |
+| `slicers` | lists the slicers it found on your computer |
+| `calibrate FILE` | saves a default project as "stock" for its slicer |
+| `calibrations` | lists the ones you've saved |
+| `report FILE...` | shows what you changed from the defaults (`--out R.md` saves it to a file) |
+| `convert FILE --to ID` | rebuilds a project for another slicer |
+| `slice FILE` | slices every plate, and gives you the time and grams |
 
-`convert` options:
+Put `python -m profile_port` in front of these. If you'd rather just type `profile-port`, run `pip install -e .` in this
+folder first. Keep the `-e`, so your calibrations stay in here.
 
-| | |
+Options for `convert`:
+
+| Option | What it does |
 |---|---|
-| `--dry-run` | show what would change without writing anything |
-| `-o OUT.3mf` | output file (default: `<source> <slicer>.3mf` next to the source) |
-| `--filament NAME` | choose the stock filament yourself (repeat once per slot) |
-| `--template T.3mf` | use this project as the target template instead of a calibration |
-| `--reset-template` | reset values in the template that differ from stock without being marked as changed |
-| `--allow-nozzle-change` | convert even though the template's nozzle size differs from the source's |
-| `--slice` | slice source and result with their slicers and compare time and filament |
-| `--force` | replace the output file if it exists |
+| `--dry-run` | shows what would change, without writing anything |
+| `-o OUT.3mf` | where to save it (default is `<source> <slicer>.3mf`, next to the original) |
+| `--slice` | slices both versions and compares them |
+| `--filament NAME` | lets you pick the stock filament yourself (repeat it for each slot) |
+| `--template T.3mf` | uses this project as the base instead of a calibration |
+| `--reset-template` | puts back any values in the template that aren't stock |
+| `--allow-nozzle-change` | converts even if the nozzle sizes don't match |
+| `--force` | replaces the output file if it's already there |
 
-`pip install -e .` gives you an `ppp` command as well. Install it editable (`-e`), so calibrations stay in this folder.
+## How it decides things
 
-## What convert does
+* **Process:** it uses the stock process from your calibration. If your layer height is different, it looks for the stock
+  process with that layer height.
+* **Filament:** each slot gets the closest stock filament of the same type. It tries the printer's own brand first, then
+  the same kind (Silk, Wood, Matte etc), then the closest speed and temperature. Your colours stay the same.
+* **Settings:** it only brings over what you changed, plus anything those settings need to work.
+* **Plates:** everything gets moved to fit the new bed, and prime towers get moved out of the way of your models. It'll
+  warn you if something doesn't fit, or if it's a tight squeeze.
 
-* Uses the template's stock printer and process. If the source's layer height differs, it switches to the stock
-  process with that layer height. It refuses a template with a different nozzle size.
-* Gives every filament slot the closest stock filament of the same type: the printer's own brand first (Bambu
-  filament on Bambu printers, Elegoo on Elegoo), then the same kind (Silk, Wood, Matte...), then the closest speed
-  and temperature. Your colours are kept.
-* Applies only the process settings you changed, plus any setting they depend on (tree supports need a tree
-  support type, for example).
-* Moves each plate onto the target bed and plate grid, and puts each prime tower somewhere clear of the models.
-  It warns if a plate doesn't fit or hits an excluded bed area.
-* Keeps per-object and per-part settings, and warns about ones the target doesn't have (for example, Bambu
-  Studio only has hand-painted brim ears).
-* Resizes the flush matrix and plate filament maps, drops stale slice caches and resets drifted part matrices.
-* Rebuilds the slicer's record of what differs from stock, so the file loads clean.
-* Prints what carried over and what didn't, and why.
+At the end it lists what came along and what didn't, and why.
 
-## What can't carry over
+## Is it safe?
 
-* **Filament tuning**: flow ratio, temperatures, volumetric speed and so on. The sites need stock filament
-  presets, so you get the closest stock one instead.
-* **Printer changes**: custom G-code, nozzle type, layer-height limits and the like. Printers stay stock.
-* **Features one slicer doesn't have**, such as automatic brim ears in Bambu Studio. These show up as warnings.
+* **It won't overwrite your original.** It also won't replace an existing file unless you use `--force`.
+* **Nothing goes online.** Everything happens on your computer.
+* **Dodgy 3mf files get refused.** A 3mf is really just a zip, so it checks for things like zip bombs and files trying to
+  end up outside the folder. It never unpacks them to disk.
+* **Slicing uses a copy** of your project, in a temporary folder.
 
-## Where things are kept
+## Where things are
 
-Everything belongs to this folder; copy the folder and it all comes along.
+Everything stays in this folder, so you can copy it to another computer and it all comes along.
 
-| Path | What |
+| Path | What's in it |
 |---|---|
-| `ppp\` | the program |
-| `tests\` | tests (`python -m unittest discover -s tests`) |
-| `defaults\` | ready-made default projects to calibrate with |
-| `calibration\<slicer>\` | registered calibrations and their `index.json` (git-ignored: your own files) |
-| `slicers.json` | optional: slicer locations, if they aren't found (git-ignored) |
-| `local\` | a place for your own projects and reports (git-ignored) |
+| `profile_port\` | the program |
+| `defaults\` | default projects you can calibrate with |
+| `calibration\` | your saved calibrations (git ignores these) |
+| `local\` | a spot for your own projects and reports (git ignores this too) |
+| `slicers.json` | optional, see below |
+| `tests\` | the tests |
 
-The only things read from outside the folder are the slicers themselves: their program (found under
-`Program Files` or `%LOCALAPPDATA%\Programs`) and their presets (under `%APPDATA%\<Slicer>\system`). If a slicer is
-installed somewhere else, say where in `slicers.json`:
+If it can't find one of your slicers, tell it where to look in `slicers.json`:
 
 ```json
 {"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"},
  "myfork": {"data_folder": "MyFork", "exe": "C:\\Apps\\MyFork\\myfork.exe", "names": ["MyFork"]}}
 ```
 
-Set the `PPP_DATA` environment variable to keep calibrations in another folder.
+If you want your calibrations somewhere else, set the `PROFILE_PORT_DATA` environment variable to that folder.
 
-## Safety
+## If you want to poke at the code
 
-* **Your files are never overwritten.** `convert` refuses to write over its source or template (paths are compared
-  case-insensitively on Windows), and won't replace an existing output without `--force`. `report --out` refuses
-  to write over a `.3mf`. Every file is written to a temporary file first and then moved into place, so a crash
-  can't leave half a project.
-* **3mf files are read safely.** A 3mf is a zip. `ppp` reads it into memory and never unpacks it to disk. It refuses
-  entry names that would point outside the archive (`..`, absolute paths, drive letters), zip bombs (an entry over
-  1 GiB, more than 2 GiB in all, or an entry over 10 MB that packs more than 200 times smaller), entries larger
-  than they claim, more than 10,000 entries, and XML that declares entities.
-* **Slicers are run safely.** `slice` runs the slicer on a copy of the project in a temporary folder. It passes the
-  arguments as a list, with no shell in between, so file names can't inject commands. Each run has a one-hour limit.
-* **Nothing goes over the network.**
-
-## How the code is laid out
-
-| Module | Job |
+| File | What it does |
 |---|---|
-| `cli.py` | the commands and their options |
-| `project.py` | reading and writing 3mf projects safely; comparing values the way the slicers mean them |
-| `slicers.py` | finding installed slicers; telling which slicer wrote a file |
-| `presets.py` | reading a slicer's system presets and resolving their `inherits` / `include` chains |
-| `baseline.py` | calibrations, and what a project changed from its defaults (`report`) |
-| `convert.py` | rebuilding a project for another slicer: filament and process choice, carrying your changes |
-| `model.py` | the model side: moving plates to a new bed, prime towers, part matrices, per-object settings |
-| `slicecli.py` | running a slicer's own command line and reading time and grams from the G-code |
+| `cli.py` | the commands |
+| `project.py` | reads and writes 3mf files |
+| `slicers.py` | finds your slicers, and works out which one made a file |
+| `presets.py` | reads the stock presets |
+| `baseline.py` | calibrations, and the `report` command |
+| `convert.py` | the actual converting |
+| `model.py` | plates, prime towers and per-object settings |
+| `slicecli.py` | runs the slicers and reads the results |
 
-## Tests
+To run the tests (you don't need a slicer installed for these):
 
 ```
 python -m unittest discover -s tests
 ```
 
-The tests build the small 3mf files they need, so they need no slicer installed. They cover safe reading (zip
-bombs, unsafe names, XML entities, non-projects), safe writing, value comparison, filament name matching, plate
-moves, prime tower placement, the record of changed settings, `slicers.json` and calibration.
-
-Open work is listed in [ROADMAP.md](ROADMAP.md).
+The stuff I still want to add is in [ROADMAP.md](ROADMAP.md).
 
 ## Licence
 
-[CC BY-NC 4.0](LICENSE): remix and share with attribution. No commercial use without permission.
+[CC BY-NC 4.0](LICENSE). Remix it and share it, just credit me. Please ask first if you want to use it commercially.

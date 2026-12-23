@@ -6,7 +6,7 @@ import json, os, sys, tempfile, unittest, zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from ppp import project as PJ, model as M, convert as C, baseline as B, slicers as S   # noqa: E402
+from profile_port import project as PJ, model as M, convert as C, baseline as B, slicers as S   # noqa: E402
 
 CUBE = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x in (0, 10) for y in (0, 10) for z in (0, 10))
 

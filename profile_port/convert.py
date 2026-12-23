@@ -1,7 +1,7 @@
 """Rebuild a project for another Orca-family slicer on that slicer's stock presets.
 
 Inputs: the source project, and a template from the target slicer: a default project saved there with the printer
-and process you want (registered with `ppp calibrate`, or passed with --template). The result keeps the source's
+and process you want (registered with `profile-port calibrate`, or passed with --template). The result keeps the source's
 model, plates, parts and per-object settings, takes every printer/process/filament value from the target's stock
 presets, and then applies only the process settings you changed in the source.
 """
@@ -166,7 +166,7 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
                                          layer_height=src.settings.get('layer_height'))
         if not tpl:
             raise SystemExit(f'No template for {target}. Save a default project in {sl.label} with the printer and '
-                             f'process you want, then run: ppp calibrate "<that.3mf>"   (or pass --template)')
+                             f'process you want, then run: profile-port calibrate "<that.3mf>"   (or pass --template)')
     T = copy.deepcopy(tpl.settings)
     printer = T.get('printer_settings_id')
     sn, tn_ = nozzle_of(src.settings), nozzle_of(T)

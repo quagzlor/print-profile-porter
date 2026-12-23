@@ -1,12 +1,12 @@
-"""ppp - print-profile-porter command line.
+"""profile-port - print-profile-porter command line.
 
-  ppp slicers                                   Orca-family slicers found on this computer
-  ppp calibrate <default.3mf> [--slicer ID]     register a default project as that slicer's baseline
-  ppp calibrations                              list registered baselines
-  ppp report <project.3mf>... [--out FILE.md]   what each project changed from its slicer's defaults
-  ppp convert <source.3mf> --to ID [--template T.3mf] [--filament NAME ...] [-o OUT.3mf] [--slice] [--dry-run]
-                                                rebuild a project for another slicer on its stock presets
-  ppp slice <project.3mf> [--slicer ID]         slice every plate with the slicer's own CLI; time and grams
+  profile-port slicers                                   Orca-family slicers found on this computer
+  profile-port calibrate <default.3mf> [--slicer ID]     register a default project as that slicer's baseline
+  profile-port calibrations                              list registered baselines
+  profile-port report <project.3mf>... [--out FILE.md]   what each project changed from its slicer's defaults
+  profile-port convert <source.3mf> --to ID [--template T.3mf] [--filament NAME ...] [-o OUT.3mf] [--slice] [--dry-run]
+                                                         rebuild a project for another slicer on its stock presets
+  profile-port slice <project.3mf> [--slicer ID]         slice every plate with the slicer's own CLI; time and grams
 """
 import argparse, os
 from . import __version__, slicers, baseline, convert as C, slicecli
@@ -34,7 +34,7 @@ def cmd_calibrate(a):
     print(f'{sid}: baseline for printer "{entry["printer"]}", process "{entry["process"]}", '
           f'filament(s) {entry["filaments"]} saved.')
     if not entry.get('has_objects'):
-        print('  Note: it has no object on its plate. That is fine as a template, but `ppp slice` can\'t slice it; '
+        print('  Note: it has no object on its plate. That is fine as a template, but `profile-port slice` can\'t slice it; '
               'add any object if you want to check the slicer runs.')
     if dirty:
         print(f'  Note: this file already has changed settings ({", ".join(dirty)}). A baseline should be an untouched '
@@ -117,8 +117,8 @@ def cmd_slice(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='ppp', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--version', action='version', version=f'ppp {__version__}')
+    ap = argparse.ArgumentParser(prog='profile-port', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--version', action='version', version=f'profile-port {__version__}')
     sp = ap.add_subparsers(dest='cmd', required=True)
 
     sp.add_parser('slicers', help='list Orca-family slicers on this computer').set_defaults(f=cmd_slicers)
@@ -139,7 +139,7 @@ def main(argv=None):
 
     v = sp.add_parser('convert', help='rebuild a project for another slicer on its stock presets')
     v.add_argument('source')
-    v.add_argument('--to', required=True, help='target slicer id (see `ppp slicers`)')
+    v.add_argument('--to', required=True, help='target slicer id (see `profile-port slicers`)')
     v.add_argument('--template', help='use this target project as the template instead of a calibration')
     v.add_argument('--filament', action='append', help='stock filament preset for the next slot (repeatable)')
     v.add_argument('-o', '--out', help='output file (default: "<source> <slicer>.3mf")')
