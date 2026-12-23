@@ -164,6 +164,8 @@ This was all on Windows 11, with OrcaSlicer 2.5.4, Bambu Studio 2.9.2 and Elegoo
 | Bambu Studio | Elegoo Slicer | One print and a cube, sliced only |
 | Elegoo Slicer | Bambu Studio | Just a cube, sliced only |
 
+I've also done some test prints from the converted files, without any issues.
+
 Some things to keep in mind:
 
 * The 0.2mm nozzle has only been tried with a cube.
