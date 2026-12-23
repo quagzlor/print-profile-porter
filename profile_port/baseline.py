@@ -19,8 +19,8 @@ SLOT_IDENTITY = {'filament_colour', 'filament_multi_colour', 'filament_self_inde
 # Belongs to the project, not to a preset: where the prime towers stand and how much each colour change purges.
 PROJECT_DATA = {'wipe_tower_x', 'wipe_tower_y', 'flush_volumes_matrix', 'flush_volumes_vector'}
 
-DATA = os.environ.get('PROFILE_PORT_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
-DEFAULTS = os.path.join(slicers.ROOT, 'defaults')          # the ready-made ones that come with the tool
+DATA = os.environ.get('PROFILE_PORT_DATA') or slicers.YOURS
+DEFAULTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'defaults')   # the ready-made ones that come with the tool
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
                           r'gcode_flavor|host_|print_host|thumbnails|use_relative_e|z_offset|retract|wipe$|z_hop|'
                           r'deretraction|retraction|single_extruder|manual_filament|purge_in_prime|cooling_tube|'

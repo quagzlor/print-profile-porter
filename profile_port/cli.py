@@ -38,11 +38,12 @@ def cmd_home(a):
 def cmd_slicers(a):
     found = slicers.discover()
     if not found:
-        print('No Orca-family slicer settings folders found under %APPDATA%.')
+        print(f'No Orca-family slicers found. I looked in: {", ".join(slicers.CONFIG_DIRS)}')
     for sid, s in found.items():
         packed = ' (system profiles packed in .opc: calibrate it for full baselines)' if s.packed_profiles() else ''
         n = len(baseline.calibrations(sid))
         print(f'{sid:10} {s.label:16} exe: {s.exe or "not found"}{packed}; {n} calibration(s)')
+    print(f'\nYour settings and calibrations are kept in {baseline.DATA}')
 
 
 def cmd_calibrate(a):

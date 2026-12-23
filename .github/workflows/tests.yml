@@ -4,13 +4,25 @@ permissions:
   contents: read
 jobs:
   tests:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python: ['3.9', '3.13']
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        python: ['3.13']
+        include:
+          - {os: windows-latest, python: '3.9'}
+          - {os: ubuntu-latest, python: '3.9'}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
+      - name: A normal install has the included defaults, and keeps your files outside Python
+        run: |
+          pip install .
+          cd ..
+          profile-port --version
+          profile-port slicers
+          python -c "import os, profile_port.baseline as b; assert len(os.listdir(b.DEFAULTS)) == 6; assert 'site-packages' in b.__file__ and 'site-packages' not in b.DATA, b.DATA"

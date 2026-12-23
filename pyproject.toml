@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "print-profile-porter"
-version = "0.5.0"
+version = "0.6.0"
 description = "Rebuild an Orca-family slicer project for another slicer on its stock presets"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -15,3 +15,6 @@ profile-port = "profile_port.cli:main"
 
 [tool.setuptools]
 packages = ["profile_port"]
+
+[tool.setuptools.package-data]
+profile_port = ["defaults/*.3mf"]

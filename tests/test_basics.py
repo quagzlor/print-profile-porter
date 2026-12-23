@@ -228,7 +228,7 @@ class LocalConfig(Tmp):
         open(exe, 'w').close()
         cfg = self.p('slicers.json')
         json.dump({'orca': {'exe': exe}}, open(cfg, 'w'))
-        with mock.patch.object(S, 'APPDATA', appdata), mock.patch.object(S, 'LOCAL_CONFIG', cfg), \
+        with mock.patch.object(S, 'CONFIG_DIRS', [appdata]), mock.patch.object(S, 'LOCAL_CONFIG', cfg), \
                 mock.patch.object(S, 'PROGRAM_DIRS', []):
             found = S.discover()
         self.assertEqual(found['orca'].exe, exe)
@@ -268,7 +268,7 @@ class FakeSlicers(Tmp):
             os.makedirs(os.path.join(sysdir, t))
             with open(os.path.join(sysdir, t, preset['name'] + '.json'), 'w') as f:
                 json.dump(dict(preset, instantiation='true'), f)
-        for obj, name, value in ((S, 'APPDATA', self.p('AppData')), (S, 'LOCAL_CONFIG', self.p('none.json')),
+        for obj, name, value in ((S, 'SYSTEM', 'win32'), (S, 'CONFIG_DIRS', [self.p('AppData')]), (S, 'LOCAL_CONFIG', self.p('none.json')),
                                  (S, 'PROGRAM_DIRS', []), (B, 'DATA', self.p('store')),
                                  (B, 'DEFAULTS', self.p('defaults'))):
             patch = mock.patch.object(obj, name, value)

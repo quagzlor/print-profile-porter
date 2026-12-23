@@ -20,8 +20,12 @@ Each version uses the other slicer's **stock** printer and filament presets. You
 per-object settings all stay. The process settings you changed come along too, and everything else is left on stock.
 
 It should work with OrcaSlicer, Bambu Studio, Elegoo Slicer, QIDI Studio, Creality Print, Snapmaker Orca, Anycubic
-Slicer Next, and any other Orca-family fork that keeps its profiles in `%APPDATA%\<Slicer>\system`. I've mainly used it
-to go from Orca to Bambu Studio and Elegoo Slicer, on Windows.
+Slicer Next, and most other Orca-family forks. I've mainly used it to go from Orca to Bambu Studio and Elegoo Slicer, on
+Windows.
+
+**Mac and Linux are untested!** It knows where to look for slicers there, but I only have Windows, so nobody has tried it
+with real slicers yet. If you give it a go, let me know how it went in the
+[Issues tab](https://github.com/quagzlor/print-profile-porter/issues).
 
 Note: I haven't tested this too extensively, so check the result in the slicer before you print or publish it. If you
 run into any issues, please report them under the [Issues tab](https://github.com/quagzlor/print-profile-porter/issues).
@@ -31,7 +35,8 @@ You'll need Python 3.9 or newer. That's it, there's nothing else to install.
 
 ## Quick start
 
-Download this folder, open a terminal in it, and run everything from there.
+Download this folder, open a terminal in it, and run everything from there. On Mac and Linux, you may need to type
+`python3` instead of `python`.
 
 ### Step 1: Pick your home slicer
 
@@ -47,7 +52,8 @@ Then pick yours, using the short name from that list:
 python -m profile_port home orca
 ```
 
-If it can't find one of yours, make a `slicers.json` in this folder and tell it where to look:
+If it can't find one of yours, make a `slicers.json` in the folder it shows at the bottom of that list, and tell it where
+to look:
 
 ```json
 {"orca": {"exe": "D:\\Apps\\OrcaSlicer\\orca-slicer.exe"},
@@ -175,7 +181,9 @@ Some things to keep in mind:
 
 * The 0.2mm nozzle has only been tried with a cube.
 * I haven't tried QIDI Studio, Creality Print, Snapmaker Orca, Anycubic Slicer Next, or any printers besides the ones above.
-* I haven't tried it on Mac or Linux.
+* Mac and Linux are untested. The automatic tests run on them, but those use made-up slicer folders, not real slicers.
+* On Linux, it can't slice with a Flatpak slicer. Converting should still work. For AppImages, it looks in
+  `~/Applications`, `~/.local/bin`, `~/bin` and `/opt`. If yours is somewhere else, put it in `slicers.json`.
 * Prime tower sizes are an estimate, so check those if you're using more than one filament.
 
 ## Commands
@@ -190,8 +198,19 @@ Some things to keep in mind:
 | `convert FILE` | rebuilds a project for your other slicers |
 | `slice FILE` | slices every plate, and gives you the time and grams |
 
-Put `python -m profile_port` in front of these. If you'd rather just type `profile-port`, run `pip install -e .` in this
-folder first. Keep the `-e`, so your calibrations stay in here.
+Put `python -m profile_port` in front of these.
+
+### Installing it
+
+You don't have to install it, but if you'd rather just type `profile-port` from any folder, run this:
+
+```
+pip install https://github.com/quagzlor/print-profile-porter/archive/refs/heads/main.zip
+```
+
+Your settings and calibrations then go in a `print-profile-porter` folder, next to your slicers' own settings.
+`profile-port slicers` shows you where that is. If you'd rather keep everything in the folder you downloaded, run
+`pip install -e .` in there instead.
 
 Options for `convert`:
 
@@ -211,7 +230,8 @@ Note: `-o`, `--filament` and `--template` only work with one slicer at a time.
 
 ## Default settings
 
-If you keep typing the same options, put them in a `settings.json` in this folder. `home` saves to the same file. Leave
+If you keep typing the same options, put them in a `settings.json` in this folder (or [where it keeps your
+settings](#installing-it), if you installed it). `home` saves to the same file. Leave
 out anything you don't need:
 
 ```json
@@ -269,7 +289,7 @@ At the end it lists what came along and what didn't, and why.
 
 ## Code layout
 
-Everything stays in this folder, so you can copy it to another computer and it all comes along.
+If you haven't installed it, everything stays in this folder, so you can copy it to another computer and it all comes along.
 
 | Path | What it does |
 |---|---|
@@ -284,7 +304,7 @@ Everything stays in this folder, so you can copy it to another computer and it a
 | `profile_port\convert.py` | the actual converting |
 | `profile_port\model.py` | plates, prime towers and per-object settings |
 | `profile_port\slicecli.py` | runs the slicers and reads the results |
-| `defaults\` | the default projects I've included |
+| `profile_port\defaults\` | the default projects I've included |
 | `calibration\` | your saved calibrations (git ignores these). Set `PROFILE_PORT_DATA` to keep them in another folder |
 | `local\` | a spot for your own projects and reports (git ignores this too) |
 | `tests\` | the tests |

@@ -4,8 +4,8 @@ Open work, in the order it should be done. Remove an item when it's finished; th
 
 ## Next
 
-1. **Mac and Linux.** The tool only looks for slicers in Windows folders. Needs someone with a Mac or Linux PC to test it.
-2. **A normal `pip install`.** It only works with `-e` for now, because the included defaults get left behind otherwise.
+1. **Test Mac and Linux with real slicers.** The folders and programs it looks for are untested there. Needs someone with a
+   Mac or Linux PC.
 
 ## Later
 

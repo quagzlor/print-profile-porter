@@ -7,7 +7,7 @@ dist/
 # personal projects, reports and slice output
 local/
 *.3mf
-!defaults/*.3mf
+!profile_port/defaults/*.3mf
 *.gcode
 *.log
 # your calibrations and local slicer paths
