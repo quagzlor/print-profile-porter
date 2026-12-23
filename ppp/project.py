@@ -50,7 +50,7 @@ def read_zip(path):
 def write_atomic(path, data):
     """Write bytes to path via a temporary file in the same folder, so a failure never leaves half a file."""
     d = os.path.dirname(os.path.abspath(path))
-    fd, tmp = tempfile.mkstemp(prefix='.sps-', suffix='.tmp', dir=d)
+    fd, tmp = tempfile.mkstemp(prefix='.ppp-', suffix='.tmp', dir=d)
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(data)

@@ -13,7 +13,8 @@ Open work, in the order it should be done. Remove an item when it's finished; th
 ## Before going public
 
 3. **0.2 mm nozzle calibrations.** Needs a default project saved from each slicer with a 0.2 mm nozzle.
-4. **Rename.** The name is too close to duke8253's `slicer_profile_sync_tool`. Do this before anything links here.
+4. **Finish the rename** to print-profile-porter: the GitHub repo and the project folder still have the old name
+   (slicer-profile-sync). Do this before anything links here.
 5. **CI**: `.github/workflows/tests.yml` runs the tests on Windows. Check its first run after the next push.
 6. **Tag a release and make the repo public.** Only with the owner's go-ahead.
 

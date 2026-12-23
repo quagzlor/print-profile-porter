@@ -1,9 +1,9 @@
-# slicer-profile-sync
+# print-profile-porter
 
 Rebuild a 3D-print project for another Orca-family slicer, on that slicer's **stock** printer and filament presets.
 
 Print-sharing sites each want their own slicer: MakerWorld wants a Bambu Studio project, Nexprint wants an Elegoo
-Slicer one, and both reject projects on custom presets. If you tune a print in OrcaSlicer (or any fork), `sps`
+Slicer one, and both reject projects on custom presets. If you tune a print in OrcaSlicer (or any fork), `ppp`
 turns it into a clean project for each site. It keeps your model, plates, parts, modifiers and per-object settings.
 It carries over the process settings you actually changed and leaves everything else on stock.
 
@@ -18,7 +18,7 @@ Everything happens inside this folder. Run the commands from here.
 1. **See what's installed.**
 
    ```
-   python -m sps slicers
+   python -m ppp slicers
    ```
 
 2. **Calibrate each slicer you publish for, once.** In that slicer, make a new project, pick the stock printer,
@@ -26,9 +26,9 @@ Everything happens inside this folder. Run the commands from here.
    `calibration\` is a handy place). Then:
 
    ```
-   python -m sps calibrate "calibration\Default Bambu.3mf"
-   python -m sps calibrate "calibration\Default Elegoo.3mf"
-   python -m sps calibrations
+   python -m ppp calibrate "calibration\Default Bambu.3mf"
+   python -m ppp calibrate "calibration\Default Elegoo.3mf"
+   python -m ppp calibrations
    ```
 
    Do one per printer and nozzle size: a 0.2 mm nozzle project needs a 0.2 mm calibration.
@@ -36,18 +36,18 @@ Everything happens inside this folder. Run the commands from here.
 3. **Convert.**
 
    ```
-   python -m sps convert "My print.3mf" --to bambu --dry-run     # see what would happen, write nothing
-   python -m sps convert "My print.3mf" --to bambu --slice       # write "My print bambu.3mf" and compare slices
-   python -m sps convert "My print.3mf" --to elegoo -o "My print E.3mf"
+   python -m ppp convert "My print.3mf" --to bambu --dry-run     # see what would happen, write nothing
+   python -m ppp convert "My print.3mf" --to bambu --slice       # write "My print bambu.3mf" and compare slices
+   python -m ppp convert "My print.3mf" --to elegoo -o "My print E.3mf"
    ```
 
 4. **Open the result in its slicer once** and save it. It should load with no "custom preset" or "third-party"
-   warning. Saving refreshes the plate thumbnails, which `sps` keeps from the source.
+   warning. Saving refreshes the plate thumbnails, which `ppp` keeps from the source.
 
 ### A worked example
 
 ```
-> python -m sps convert "Bit Case.3mf" --to bambu -o "Bit Case B.3mf" --slice
+> python -m ppp convert "Bit Case.3mf" --to bambu -o "Bit Case B.3mf" --slice
 Wrote Bit Case B.3mf
   - Filaments: slot 1 Creality Hyper PETG @Qidi Q2 0.4 nozzle -> Bambu PETG HF @BBL P2S 0.4 nozzle; ...
   - Moved 6 object(s) onto the bambu plate grid (each plate centred on its bed).
@@ -79,12 +79,12 @@ and the filaments and printer are untouched.
 
 | Command | What it does |
 |---|---|
-| `sps slicers` | Orca-family slicers found on this computer, their program and calibration count |
-| `sps calibrate FILE [--slicer ID]` | register a default project as that slicer's baseline |
-| `sps calibrations` | list registered baselines |
-| `sps report FILE... [--out R.md]` | what each project changed from its slicer's defaults, per process, filament slot and printer |
-| `sps convert FILE --to ID` | rebuild a project for another slicer on its stock presets |
-| `sps slice FILE [--slicer ID]` | slice every plate with the slicer's own command line; time and grams per plate |
+| `ppp slicers` | Orca-family slicers found on this computer, their program and calibration count |
+| `ppp calibrate FILE [--slicer ID]` | register a default project as that slicer's baseline |
+| `ppp calibrations` | list registered baselines |
+| `ppp report FILE... [--out R.md]` | what each project changed from its slicer's defaults, per process, filament slot and printer |
+| `ppp convert FILE --to ID` | rebuild a project for another slicer on its stock presets |
+| `ppp slice FILE [--slicer ID]` | slice every plate with the slicer's own command line; time and grams per plate |
 
 `convert` options:
 
@@ -99,7 +99,7 @@ and the filaments and printer are untouched.
 | `--slice` | slice source and result with their slicers and compare time and filament |
 | `--force` | replace the output file if it exists |
 
-`pip install -e .` gives you an `sps` command as well. Install it editable (`-e`), so calibrations stay in this folder.
+`pip install -e .` gives you an `ppp` command as well. Install it editable (`-e`), so calibrations stay in this folder.
 
 ## What convert does
 
@@ -131,7 +131,7 @@ Everything belongs to this folder; copy the folder and it all comes along.
 
 | Path | What |
 |---|---|
-| `sps\` | the program |
+| `ppp\` | the program |
 | `tests\` | tests (`python -m unittest discover -s tests`) |
 | `calibration\<slicer>\` | registered calibrations and their `index.json` (git-ignored: your own files) |
 | `slicers.json` | optional: slicer locations, if they aren't found (git-ignored) |
@@ -146,7 +146,7 @@ installed somewhere else, say where in `slicers.json`:
  "myfork": {"data_folder": "MyFork", "exe": "C:\\Apps\\MyFork\\myfork.exe", "names": ["MyFork"]}}
 ```
 
-Set the `SPS_DATA` environment variable to keep calibrations in another folder.
+Set the `PPP_DATA` environment variable to keep calibrations in another folder.
 
 ## Safety
 
@@ -154,7 +154,7 @@ Set the `SPS_DATA` environment variable to keep calibrations in another folder.
   case-insensitively on Windows), and won't replace an existing output without `--force`. `report --out` refuses
   to write over a `.3mf`. Every file is written to a temporary file first and then moved into place, so a crash
   can't leave half a project.
-* **3mf files are read safely.** A 3mf is a zip. `sps` reads it into memory and never unpacks it to disk. It refuses
+* **3mf files are read safely.** A 3mf is a zip. `ppp` reads it into memory and never unpacks it to disk. It refuses
   entry names that would point outside the archive (`..`, absolute paths, drive letters), zip bombs (an entry over
   1 GiB, more than 2 GiB in all, or an entry over 10 MB that packs more than 200 times smaller), entries larger
   than they claim, more than 10,000 entries, and XML that declares entities.

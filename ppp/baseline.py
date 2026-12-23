@@ -2,7 +2,7 @@
 
 A baseline comes from, in order of preference:
   1. a calibration: a default project you saved from that slicer (File > New, add any object, pick the printer,
-     process and filament, save) and registered with `sps calibrate`. Works for every slicer, including
+     process and filament, save) and registered with `ppp calibrate`. Works for every slicer, including
      OrcaSlicer 2.5, whose system profiles are packed in .opc files.
   2. the slicer's installed system presets, resolved through 'inherits' and 'include'.
   3. the slicer's own record in the project (different_settings_to_system): names only, no default values.
@@ -19,7 +19,7 @@ SLOT_IDENTITY = {'filament_colour', 'filament_multi_colour', 'filament_self_inde
 # Belongs to the project, not to a preset: where the prime towers stand and how much each colour change purges.
 PROJECT_DATA = {'wipe_tower_x', 'wipe_tower_y', 'flush_volumes_matrix', 'flush_volumes_vector'}
 
-DATA = os.environ.get('SPS_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
+DATA = os.environ.get('PPP_DATA') or slicers.ROOT          # calibrations sit with the tool, so the folder is portable
 MACHINE_HINT = re.compile(r'^(machine_|printable_|printer_|bed_|extruder_|nozzle_(diameter|height|volume|type|hrc)|'
                           r'gcode_flavor|host_|print_host|thumbnails|use_relative_e|z_offset|retract|wipe$|z_hop|'
                           r'deretraction|retraction|single_extruder|manual_filament|purge_in_prime|cooling_tube|'
@@ -45,7 +45,7 @@ def calibrations(sid):
     try:
         idx = load_json(p)
     except ValueError as e:
-        raise SystemExit(f'{p} is damaged ({e}). Delete it and run `sps calibrate` again.')
+        raise SystemExit(f'{p} is damaged ({e}). Delete it and run `ppp calibrate` again.')
     return [e for e in idx if os.path.isfile(os.path.join(_cal_dir(sid), e.get('file', '')))]
 
 
@@ -199,7 +199,7 @@ def changes(pr, use_calibration=True):
         for k in recorded:
             v = pr.slot(k, slot) if slot is not None else s.get(k)
             rows.append((k, '<custom G-code>' if 'gcode' in k else v, None))
-        out.sections.append((label, name, f'slicer record only ({how}); run `sps calibrate` for defaults', rows))
+        out.sections.append((label, name, f'slicer record only ({how}); run `ppp calibrate` for defaults', rows))
 
     section('Process', s.get('print_settings_id', ''), 'process', proc_sys, rec['process'])
     for i, f in enumerate(pr.filaments):

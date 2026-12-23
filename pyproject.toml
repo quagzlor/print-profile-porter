@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "slicer-profile-sync"
+name = "print-profile-porter"
 version = "0.2.0"
 description = "Rebuild an Orca-family slicer project for another slicer on its stock presets"
 readme = "README.md"
@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 license = {text = "CC-BY-NC-4.0"}
 
 [project.scripts]
-sps = "sps.cli:main"
+ppp = "ppp.cli:main"
 
 [tool.setuptools]
-packages = ["sps"]
+packages = ["ppp"]

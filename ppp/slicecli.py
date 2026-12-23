@@ -54,7 +54,7 @@ def slice_all(exe, project, keep_dir=None, timeout=TIMEOUT):
     A slicer stops at the first plate that fails, so later plates are missing from the result."""
     if not exe or not os.path.isfile(exe):
         raise SystemExit(f'Slicer program not found: {exe}')
-    work = keep_dir or tempfile.mkdtemp(prefix='sps_')
+    work = keep_dir or tempfile.mkdtemp(prefix='ppp_')
     os.makedirs(work, exist_ok=True)
     src = os.path.join(work, 'in.3mf')
     shutil.copyfile(project, src)
