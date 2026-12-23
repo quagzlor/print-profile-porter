@@ -183,7 +183,9 @@ python -m unittest discover -s tests
 
 The tests build the small 3mf files they need, so they need no slicer installed. They cover safe reading (zip
 bombs, unsafe names, XML entities, non-projects), safe writing, value comparison, filament name matching, plate
-moves, prime tower placement, `slicers.json` and calibration.
+moves, prime tower placement, the record of changed settings, `slicers.json` and calibration.
+
+Open work is listed in [ROADMAP.md](ROADMAP.md).
 
 ## Licence
 

@@ -183,6 +183,12 @@ def changes(pr, use_calibration=True):
         if base is not None:
             skip = (fil_keys | per_fil) if t != 'filament' else SLOT_IDENTITY   # per-slot keys are filament ones
             rows = _diff(s, base, base.keys(), slot, pr.n, skip)
+            # preset files don't list every setting (brim_type, for one); for those, go by the slicer's own record
+            for k in recorded:
+                if k in s and k not in base and k not in P.META and k not in skip:
+                    v = pr.slot(k, slot) if slot is not None else s[k]
+                    rows.append((k, '<custom G-code>' if 'gcode' in k else v, None))
+            rows.sort(key=lambda r: r[0])
             out.sections.append((label, name, f'system preset {os.path.basename(base["_path"])[:-5]} ({how})', rows))
             return
         rows = []

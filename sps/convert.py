@@ -336,16 +336,22 @@ def convert(src_path, target, out_path, template=None, filaments=None, log=None,
                                         'printer settings stay stock'))
 
     # ---- 3. the slicer's own record of what differs from stock ----
+    # On loading, the slicer puts back its own value for any changed setting this record leaves out. Preset files don't
+    # list every setting (brim_type is in none of Bambu's or Elegoo's process presets), so comparing with the preset
+    # isn't enough: for those, the template's value is the default, unless the template had changed it itself.
+    def off_default(sysp, recorded, carried=()):
+        ks = {k for k in sysp if k not in P.META and k in T and k not in per and not same(T[k], sysp[k], k)}
+        ks |= {k for k in carried if k not in sysp and not same(T[k], tpl.settings[k], k)}
+        return ks | {k for k in recorded if k not in sysp and k in T and k not in P.META}
+
     dst = []
     if proc_sys:
-        dst.append(';'.join(sorted(k for k in proc_sys if k not in P.META and k in T and k not in per
-                                   and not same(T[k], proc_sys[k], k))))
+        dst.append(';'.join(sorted(off_default(proc_sys, rec_t['process'], {k for k, _, _ in log.carried}))))
     else:
         dst.append(';'.join(sorted(k for k, _, _ in log.carried)))
     dst += [''] * n
     if mach_sys:
-        dst.append(';'.join(sorted(k for k in mach_sys if k not in P.META and k in T and k not in per and k not in fil_keys
-                                   and not same(T[k], mach_sys[k], k))))
+        dst.append(';'.join(sorted(off_default(mach_sys, rec_t['machine']) - fil_keys)))
     else:
         dst.append(rec_t['machine'] and ';'.join(rec_t['machine']) or '')
     T['different_settings_to_system'] = dst

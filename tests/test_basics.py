@@ -205,5 +205,68 @@ class Calibration(Tmp):
         self.assertTrue(os.path.isfile(src))
 
 
+class RecordOfChanges(Tmp):
+    """different_settings_to_system: a slicer puts back the stock value of any changed setting missing from it."""
+
+    BED = ['0x0', '256x0', '256x256', '0x256']
+
+    def setUp(self):
+        super().setUp()
+        sysdir = self.p(os.path.join('AppData', 'BambuStudio', 'system', 'BBL'))
+        stock = {'machine': {'name': 'M', 'nozzle_diameter': ['0.4'], 'printable_area': self.BED},
+                 'process': {'name': 'Std', 'compatible_printers': ['M'], 'layer_height': '0.2', 'wall_loops': '2'},
+                 'filament': {'name': 'Bambu PETG', 'compatible_printers': ['M'], 'filament_type': ['PETG']}}
+        for t, preset in stock.items():
+            os.makedirs(os.path.join(sysdir, t))
+            with open(os.path.join(sysdir, t, preset['name'] + '.json'), 'w') as f:
+                json.dump(dict(preset, instantiation='true'), f)
+        for obj, name, value in ((S, 'APPDATA', self.p('AppData')), (S, 'LOCAL_CONFIG', self.p('none.json')),
+                                 (S, 'PROGRAM_DIRS', []), (B, 'DATA', self.p('store'))):
+            patch = mock.patch.object(obj, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def project(self, name, slicer, changed=(), **settings):
+        base = {'printer_settings_id': 'M', 'print_settings_id': 'Std', 'filament_settings_id': ['Bambu PETG'],
+                'filament_type': ['PETG'], 'nozzle_diameter': ['0.4'], 'printable_area': self.BED,
+                'layer_height': '0.2', 'wall_loops': '2', 'brim_type': 'auto_brim',      # brim_type and
+                'support_critical_regions_only': '0',                    # this one are in no stock preset file
+                'different_settings_to_system': [';'.join(changed), '', '']}
+        info = f'<config><header><header_item key="X-BBL-Client-Name" value="{slicer}"/></header></config>'
+        path = make_3mf(self.p('tmp_' + name), settings=dict(base, **settings))
+        pr = PJ.Project(path)
+        pr.set_text('Metadata/slice_info.config', info)
+        pr.save(self.p(name))
+        return self.p(name)
+
+    def convert(self, src, tpl):
+        out = C.convert(src, 'bambu', self.p('out.3mf'), template=tpl)[0]
+        return PJ.Project(out)
+
+    def test_carried_settings_the_stock_preset_leaves_out_are_recorded(self):
+        src = self.project('src.3mf', 'OrcaSlicer', ('brim_type', 'support_critical_regions_only', 'wall_loops'),
+                           brim_type='no_brim', support_critical_regions_only='1', wall_loops='3')
+        pr = self.convert(src, self.project('tpl.3mf', 'BambuStudio'))
+        self.assertEqual(pr.settings['brim_type'], 'no_brim')
+        self.assertEqual(pr.recorded_changes()['process'],
+                         ['brim_type', 'support_critical_regions_only', 'wall_loops'])
+
+    def test_a_carried_setting_equal_to_the_default_is_not_recorded(self):
+        src = self.project('src.3mf', 'OrcaSlicer', ('brim_type',), brim_type='auto_brim')
+        pr = self.convert(src, self.project('tpl.3mf', 'BambuStudio'))
+        self.assertEqual(pr.recorded_changes()['process'], [])
+
+    def test_changes_already_in_the_template_stay_recorded(self):
+        src = self.project('src.3mf', 'OrcaSlicer')
+        pr = self.convert(src, self.project('tpl.3mf', 'BambuStudio', ('brim_type',), brim_type='no_brim'))
+        self.assertEqual(pr.settings['brim_type'], 'no_brim')
+        self.assertEqual(pr.recorded_changes()['process'], ['brim_type'])
+
+    def test_report_shows_recorded_changes_the_stock_preset_leaves_out(self):
+        src = self.project('src.3mf', 'BambuStudio', ('brim_type', 'wall_loops'), brim_type='no_brim', wall_loops='3')
+        rows = next(rows for label, _, _, rows in B.changes(PJ.Project(src)).sections if label == 'Process')
+        self.assertEqual(rows, [('brim_type', 'no_brim', None), ('wall_loops', '3', '2')])
+
+
 if __name__ == '__main__':
     unittest.main()
