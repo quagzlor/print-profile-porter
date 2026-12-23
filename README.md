@@ -83,7 +83,7 @@ Note 2: If you're converting to Orca, you'll get a stock filament of the right t
 temperatures and speeds before you print. Orca packs its presets in a way the tool can't fully read, so some of those
 values come from your original filament.
 
-If you'd like another slicer or printer included, ask in the [Issues
+If you'd like another slicer included, ask in the [Issues
 tab](https://github.com/quagzlor/print-profile-porter/issues).
 
 ### Step 3: Convert
