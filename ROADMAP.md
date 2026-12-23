@@ -2,6 +2,16 @@
 
 Open work, in the order it should be done. Remove an item when it's finished; the git log keeps the history.
 
+## Next
+
+1. **Drag and drop.** Drop a `.3mf` onto a file and get the converted versions next to it, using the choices in
+   `settings.json`.
+2. **Your own filament matches** in `settings.json`, such as "Bambu PETG HF always becomes Elegoo Rapid PETG". For now it
+   picks the closest stock one, or you pass `--filament` each time.
+3. **Mac and Linux.** The tool only looks for slicers in Windows folders. Needs someone with a Mac or Linux PC to test it.
+4. **A normal `pip install`.** It only works with `-e` for now, because the included defaults get left behind otherwise.
+5. **A simple bug report form** for the Issues tab.
+
 ## Later
 
 * **Exact prime tower sizes.** `convert` estimates them from a few towers measured in sliced G-code
