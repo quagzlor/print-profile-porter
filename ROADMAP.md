@@ -4,9 +4,7 @@ Open work, in the order it should be done. Remove an item when it's finished; th
 
 ## Before going public
 
-1. **Finish the rename** to print-profile-porter: the owner's local project folder still has the old name
-   (slicer-profile-sync).
-2. **Tag a release and make the repo public.** Only with the owner's go-ahead.
+1. **Tag a release and make the repo public.** Only with the owner's go-ahead.
 
 ## Later
 
